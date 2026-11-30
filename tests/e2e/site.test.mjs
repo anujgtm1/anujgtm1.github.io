@@ -1,8 +1,22 @@
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
-import { existsSync, readFileSync } from "node:fs"
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs"
+import net from "node:net"
+import os from "node:os"
 import path from "node:path"
 import { after, before, test } from "node:test"
+import { deflateSync } from "node:zlib"
+import { extractIssuePhotos } from "../../src/lib/magazine/pagination.ts"
+import {
+  parseMagazineIssue,
+  validateMagazineIssue,
+} from "../../src/lib/magazine/schema.ts"
 
 const PORT = 4399
 const BASE_URL = `http://127.0.0.1:${PORT}`
@@ -448,5 +462,453 @@ test("Pages CMS config (.pages.yml) exists and configures all collections and me
     "album",
   ]) {
     assert.ok(content.includes(required), `.pages.yml missing "${required}"`)
+  }
+})
+
+async function getFreePort() {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer()
+    server.unref()
+    server.on("error", reject)
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address()
+      if (!address || typeof address === "string") {
+        server.close(() => reject(new Error("Failed to resolve free port")))
+        return
+      }
+      const { port } = address
+      server.close((err) => (err ? reject(err) : resolve(port)))
+    })
+  })
+}
+
+async function stopProcess(proc) {
+  if (!proc || proc.killed || proc.exitCode !== null) return
+  proc.kill("SIGTERM")
+  await new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      if (proc.exitCode === null) {
+        proc.kill("SIGKILL")
+      }
+      resolve()
+    }, 3000)
+    proc.once("exit", () => {
+      clearTimeout(timer)
+      resolve()
+    })
+  })
+}
+
+async function fetchJson(url, options) {
+  const response = await fetch(url, options)
+  const data = await response.json()
+  return { status: response.status, headers: response.headers, data }
+}
+
+const CRC32_TABLE = (() => {
+  const table = new Uint32Array(256)
+  for (let i = 0; i < 256; i += 1) {
+    let c = i
+    for (let k = 0; k < 8; k += 1) {
+      c = (c & 1) !== 0 ? 0xedb88320 ^ (c >>> 1) : c >>> 1
+    }
+    table[i] = c >>> 0
+  }
+  return table
+})()
+
+function crc32(buffer) {
+  let c = 0xffffffff
+  for (let i = 0; i < buffer.length; i += 1) {
+    c = CRC32_TABLE[(c ^ buffer[i]) & 0xff] ^ (c >>> 8)
+  }
+  return (c ^ 0xffffffff) >>> 0
+}
+
+function pngChunk(type, data) {
+  const typeBuf = Buffer.from(type, "ascii")
+  const lenBuf = Buffer.alloc(4)
+  lenBuf.writeUInt32BE(data.length, 0)
+  const crcBuf = Buffer.alloc(4)
+  crcBuf.writeUInt32BE(crc32(Buffer.concat([typeBuf, data])), 0)
+  return Buffer.concat([lenBuf, typeBuf, data, crcBuf])
+}
+
+function encodeSolidPng(width, height, rgb) {
+  const signature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])
+  const ihdr = Buffer.alloc(13)
+  ihdr.writeUInt32BE(width, 0)
+  ihdr.writeUInt32BE(height, 4)
+  ihdr[8] = 8 // bit depth
+  ihdr[9] = 2 // color type: RGB
+  ihdr[10] = 0
+  ihdr[11] = 0
+  ihdr[12] = 0
+
+  const rowStride = 1 + width * 3
+  const raw = Buffer.alloc(rowStride * height)
+  for (let y = 0; y < height; y += 1) {
+    const rowStart = y * rowStride
+    raw[rowStart] = 0 // filter: None
+    for (let x = 0; x < width; x += 1) {
+      const px = rowStart + 1 + x * 3
+      raw[px] = rgb.r
+      raw[px + 1] = rgb.g
+      raw[px + 2] = rgb.b
+    }
+  }
+
+  const idat = deflateSync(raw)
+  return Buffer.concat([
+    signature,
+    pngChunk("IHDR", ihdr),
+    pngChunk("IDAT", idat),
+    pngChunk("IEND", Buffer.alloc(0)),
+  ])
+}
+
+async function tryLoadSharp() {
+  try {
+    const mod = await import("sharp")
+    const fn = mod.default
+    await fn({
+      create: {
+        width: 1,
+        height: 1,
+        channels: 3,
+        background: { r: 0, g: 0, b: 0 },
+      },
+    })
+      .png()
+      .toBuffer()
+    return fn
+  } catch {
+    return null
+  }
+}
+
+async function writePngFixture(sharpFn, filePath, width, height, rgb) {
+  if (sharpFn) {
+    await sharpFn({
+      create: {
+        width,
+        height,
+        channels: 3,
+        background: rgb,
+      },
+    })
+      .png()
+      .toFile(filePath)
+    return
+  }
+  writeFileSync(filePath, encodeSolidPng(width, height, rgb))
+}
+
+test("production build isolates dev-only studio and renders /travel/ cleanly", async () => {
+  assert.equal(
+    existsSync(path.join(ROOT_DIR, "dist", "studio")),
+    false,
+    "dist/studio directory must not exist in production build",
+  )
+  assert.equal(
+    existsSync(path.join(ROOT_DIR, "dist", "studio", "index.html")),
+    false,
+    "dist/studio/index.html must not exist in production build",
+  )
+
+  const studioRes = await fetchText("/studio")
+  assert.equal(studioRes.status, 404, "GET /studio must return 404 in astro preview")
+  const studioSlashRes = await fetchText("/studio/")
+  assert.equal(studioSlashRes.status, 404, "GET /studio/ must return 404 in astro preview")
+  const studioStatusRes = await fetchText("/__studio/api/status")
+  assert.equal(
+    studioStatusRes.status,
+    404,
+    "GET /__studio/api/status must return 404 in astro preview",
+  )
+
+  const travelRes = await fetchText("/travel/")
+  assert.equal(travelRes.status, 200)
+  assert.ok(travelRes.body.includes("<!DOCTYPE html>"))
+  assert.ok(travelRes.body.includes("<main"))
+  assert.ok(travelRes.body.includes("</main>"))
+  assert.ok(travelRes.body.includes("</html>"))
+  assert.ok(travelRes.body.includes("Travel Atlas"))
+  assert.ok(travelRes.body.includes("UnifiedTravelAtlas"))
+  assert.ok(!travelRes.body.includes("[object Object]"))
+  assert.ok(!travelRes.body.includes(">NaN<"))
+  assert.ok(!travelRes.body.includes(">undefined<"))
+})
+
+test("Magazine Studio dev server and API workflow scan, thumbnail, auto-layout, and save-draft cleanly", async () => {
+  const tempDir = mkdtempSync(path.join(os.tmpdir(), "magazine-studio-e2e-"))
+  const cacheDirPath = path.join(ROOT_DIR, ".studio-cache")
+  const cacheDirExistedBefore = existsSync(cacheDirPath)
+  let devServer = null
+
+  try {
+    const sharpFn = await tryLoadSharp()
+
+    await writePngFixture(
+      sharpFn,
+      path.join(tempDir, "01-cover.png"),
+      120,
+      160,
+      { r: 196, g: 98, b: 64 },
+    )
+    await writePngFixture(
+      sharpFn,
+      path.join(tempDir, "02-street.png"),
+      160,
+      120,
+      { r: 214, g: 168, b: 92 },
+    )
+    await writePngFixture(
+      sharpFn,
+      path.join(tempDir, "03-blurry.png"),
+      120,
+      120,
+      { r: 64, g: 76, b: 90 },
+    )
+
+    writeFileSync(
+      path.join(tempDir, "notes.txt"),
+      [
+        "01-cover.png: Sunset over Lisbon rooftops. #cover #fav #day1 #lisbon",
+        "02-street.png: Morning tram on the hill. #fav #day2 #porto",
+        "03-blurry.png: Pocket shutter test. #skip",
+      ].join("\n"),
+      "utf8",
+    )
+
+    writeFileSync(
+      path.join(tempDir, "trip.md"),
+      [
+        "# Trip brief",
+        "",
+        "## Basics",
+        "- Magazine name: Wander",
+        "- Issue: No. 09",
+        "- Trip title: Lisbon & Porto E2E",
+        "- When: October 2026",
+        "- City: Lisbon",
+        "- Country: Portugal",
+        "- Region: Europe",
+        "- Stamp: LIS",
+        "- Pages: 8",
+        "- Mood: Warm tiles and coastal light.",
+        "",
+        "## Route",
+        "- Lisbon, days 1-3, Hills and trams",
+        "- Porto, days 4-5, Riverfront walk",
+        "",
+        "## Numbers",
+        "- 5 days",
+        "- 2 cities",
+        "",
+        "## Article 1: About the trip",
+        "Five slow autumn days moving north by train along the Atlantic coast.",
+        "",
+        "## Anything else",
+        '- Quote: "Take the early tram before the hills wake up."',
+      ].join("\n"),
+      "utf8",
+    )
+
+    const devPort = await getFreePort()
+    const devBaseUrl = `http://127.0.0.1:${devPort}`
+    devServer = spawn(
+      process.execPath,
+      [
+        path.join(ROOT_DIR, "node_modules", "astro", "astro.js"),
+        "dev",
+        "--port",
+        String(devPort),
+        "--host",
+        "127.0.0.1",
+      ],
+      {
+        cwd: ROOT_DIR,
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    )
+
+    await waitForServer(`${devBaseUrl}/__studio/api/status`, 45000)
+
+    const studioPageRes = await fetch(`${devBaseUrl}/studio`)
+    const studioHtml = await studioPageRes.text()
+    assert.equal(studioPageRes.status, 200, "GET /studio must return 200 in dev server")
+    assert.ok(
+      studioHtml.includes("Magazine Studio (Local)"),
+      "Studio page should render Magazine Studio (Local) title",
+    )
+    assert.ok(
+      studioHtml.includes("MagazineStudio"),
+      "Studio page should reference MagazineStudio client island",
+    )
+
+    const statusRes = await fetchJson(`${devBaseUrl}/__studio/api/status`)
+    assert.equal(statusRes.status, 200)
+    assert.equal(statusRes.data.ok, true)
+    assert.equal(typeof statusRes.data.typstAvailable, "boolean")
+
+    const scanRes = await fetchJson(`${devBaseUrl}/__studio/api/scan`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ dir: tempDir }),
+    })
+    assert.equal(scanRes.status, 200)
+    assert.equal(scanRes.data.photos.length, 3, "Scan should return all 3 fixture PNGs")
+
+    const byFilename = new Map(
+      scanRes.data.photos.map((photo) => [photo.filename, photo]),
+    )
+    const coverPhoto = byFilename.get("01-cover.png")
+    const streetPhoto = byFilename.get("02-street.png")
+    const blurryPhoto = byFilename.get("03-blurry.png")
+
+    assert.ok(coverPhoto, "Scan should include 01-cover.png")
+    assert.equal(coverPhoto.caption, "Sunset over Lisbon rooftops.")
+    assert.deepEqual(coverPhoto.tags, ["cover", "fav"])
+    assert.equal(coverPhoto.width, 120)
+    assert.equal(coverPhoto.height, 160)
+    assert.equal(coverPhoto.shape, "portrait")
+    assert.equal(coverPhoto.day, "day1")
+    assert.equal(coverPhoto.place, "Lisbon")
+
+    assert.ok(streetPhoto, "Scan should include 02-street.png")
+    assert.equal(streetPhoto.caption, "Morning tram on the hill.")
+    assert.deepEqual(streetPhoto.tags, ["fav"])
+    assert.equal(streetPhoto.width, 160)
+    assert.equal(streetPhoto.height, 120)
+    assert.equal(streetPhoto.shape, "landscape")
+    assert.equal(streetPhoto.day, "day2")
+    assert.equal(streetPhoto.place, "Porto")
+
+    assert.ok(blurryPhoto, "Scan should include 03-blurry.png")
+    assert.equal(blurryPhoto.caption, "Pocket shutter test.")
+    assert.deepEqual(blurryPhoto.tags, ["skip"])
+    assert.equal(blurryPhoto.width, 120)
+    assert.equal(blurryPhoto.height, 120)
+    assert.equal(blurryPhoto.shape, "square")
+
+    assert.equal(scanRes.data.brief.tripTitle, "Lisbon & Porto E2E")
+    assert.equal(scanRes.data.brief.magazineTitle, "Wander")
+    assert.equal(scanRes.data.brief.issue, "No. 09")
+    assert.equal(scanRes.data.brief.city, "Lisbon")
+    assert.equal(scanRes.data.brief.country, "Portugal")
+    assert.equal(scanRes.data.brief.region, "Europe")
+    assert.equal(scanRes.data.brief.stampCode, "LIS")
+    assert.equal(scanRes.data.brief.routeStops.length, 2)
+
+    const validThumbRes = await fetch(
+      `${devBaseUrl}/__studio/api/thumb?dir=${encodeURIComponent(tempDir)}&file=01-cover.png&w=240`,
+    )
+    const validThumbBytes = await validThumbRes.arrayBuffer()
+    assert.equal(validThumbRes.status, 200)
+    const expectedMime = sharpFn ? "image/webp" : "image/jpeg"
+    assert.ok(
+      validThumbRes.headers.get("content-type")?.includes(expectedMime),
+      `Valid thumb should return ${expectedMime}, got ${validThumbRes.headers.get("content-type")}`,
+    )
+    assert.ok(validThumbBytes.byteLength > 0, "Valid thumb should return non-empty bytes")
+
+    const traversalThumbRes = await fetch(
+      `${devBaseUrl}/__studio/api/thumb?dir=${encodeURIComponent(tempDir)}&file=${encodeURIComponent("../package.json")}`,
+    )
+    assert.equal(
+      traversalThumbRes.status,
+      400,
+      "Path traversal on /__studio/api/thumb must be rejected with 400",
+    )
+
+    const autoLayoutRes = await fetchJson(`${devBaseUrl}/__studio/api/auto-layout`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        brief: scanRes.data.brief,
+        photos: scanRes.data.photos,
+      }),
+    })
+    assert.equal(autoLayoutRes.status, 200)
+    const generatedIssue = autoLayoutRes.data.issue
+    assert.equal(generatedIssue.schemaVersion, 1)
+
+    const parsedIssue = parseMagazineIssue(generatedIssue)
+    assert.equal(
+      parsedIssue.ok,
+      true,
+      `Auto-layout issue must parse cleanly: ${parsedIssue.ok ? "" : parsedIssue.errors.join("; ")}`,
+    )
+    assert.ok(generatedIssue.pages.length >= 2, "Auto-layout should produce multiple pages")
+    assert.equal(generatedIssue.pages[0].type, "cover", "Page 1 must be the cover")
+    assert.ok(
+      generatedIssue.pages[0].photo.src.includes("01-cover.png"),
+      "Cover page must use the #cover photo",
+    )
+
+    const issuePhotos = extractIssuePhotos(generatedIssue.pages)
+    assert.ok(issuePhotos.length >= 1, "Generated issue should contain placed photos")
+    assert.equal(
+      issuePhotos.some((item) => item.photo.src.includes("03-blurry.png")),
+      false,
+      "Generated issue must exclude #skip photo",
+    )
+    assert.equal(
+      JSON.stringify(generatedIssue).includes("03-blurry.png"),
+      false,
+      "Serialized issue must not reference #skip photo",
+    )
+
+    const validationErrors = validateMagazineIssue(generatedIssue).filter(
+      (warning) => warning.severity === "error",
+    )
+    assert.deepEqual(
+      validationErrors,
+      [],
+      "Auto-layout issue must pass validateMagazineIssue with zero errors",
+    )
+
+    const updatedSummary = "Updated E2E draft summary."
+    const saveDraftRes = await fetchJson(`${devBaseUrl}/__studio/api/save-draft`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        dir: tempDir,
+        brief: { ...scanRes.data.brief, summary: updatedSummary },
+        photos: scanRes.data.photos,
+        issue: generatedIssue,
+      }),
+    })
+    assert.equal(saveDraftRes.status, 200)
+    assert.equal(saveDraftRes.data.ok, true)
+
+    const draftFilePath = path.join(tempDir, ".magazine-studio.json")
+    assert.equal(
+      existsSync(draftFilePath),
+      true,
+      "save-draft must persist .magazine-studio.json inside the photo folder",
+    )
+
+    const rescanRes = await fetchJson(`${devBaseUrl}/__studio/api/scan`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ dir: tempDir }),
+    })
+    assert.equal(rescanRes.status, 200)
+    assert.equal(
+      rescanRes.data.brief.summary,
+      updatedSummary,
+      "Subsequent scan must re-hydrate saved draft brief",
+    )
+    assert.ok(rescanRes.data.issue, "Subsequent scan must re-hydrate saved draft issue")
+    assert.equal(rescanRes.data.issue.schemaVersion, 1)
+    assert.equal(rescanRes.data.issue.pages.length, generatedIssue.pages.length)
+  } finally {
+    await stopProcess(devServer)
+    rmSync(tempDir, { recursive: true, force: true })
+    if (!cacheDirExistedBefore) {
+      rmSync(cacheDirPath, { recursive: true, force: true })
+    }
   }
 })
