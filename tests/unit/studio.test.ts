@@ -2,8 +2,11 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import path from "node:path"
 import {
+  buildAiArtDirectorPrompt,
   classifyPhotoShape,
+  createDefaultBrief,
   formatTravelMarkdown,
+  isLoopbackAddress,
   isSafeChildFilename,
   isValidSlug,
   parseNotesTxt,
@@ -16,7 +19,11 @@ import {
   parseExifBuffer,
   resolveSafeChildPath,
 } from "../../src/integrations/studioExif.ts"
-import { MAGAZINE_SCHEMA_VERSION } from "../../src/types/magazine.ts"
+import {
+  MAGAZINE_SCHEMA_VERSION,
+  type MagazineIssue,
+  type StudioPhotoEntry,
+} from "../../src/types/magazine.ts"
 
 test("sanitizeSlug and isValidSlug normalize arbitrary trip names safely", () => {
   assert.equal(sanitizeSlug("Portugal, Coast to Coast!"), "portugal-coast-to-coast")
@@ -278,4 +285,140 @@ test("parseExifBuffer parses little-endian EXIF IFD and handles invalid buffers 
   const parsed = parseExifBuffer(full)
   assert.equal(parsed.camera, "Apple")
   assert.equal(parsed.taken, "2026-10-12T08:30:00")
+})
+
+test("isLoopbackAddress allows only 127.0.0.1, ::1, and ::ffff:127.0.0.1", () => {
+  assert.equal(isLoopbackAddress("127.0.0.1"), true)
+  assert.equal(isLoopbackAddress("::1"), true)
+  assert.equal(isLoopbackAddress("::ffff:127.0.0.1"), true)
+
+  assert.equal(isLoopbackAddress(undefined), false)
+  assert.equal(isLoopbackAddress(""), false)
+  assert.equal(isLoopbackAddress("127.0.0.2"), false)
+  assert.equal(isLoopbackAddress("192.168.1.42"), false)
+  assert.equal(isLoopbackAddress("10.0.0.5"), false)
+  assert.equal(isLoopbackAddress("0.0.0.0"), false)
+  assert.equal(isLoopbackAddress("::"), false)
+  assert.equal(isLoopbackAddress("2001:db8::1"), false)
+  assert.equal(isLoopbackAddress("::ffff:192.168.1.42"), false)
+  assert.equal(isLoopbackAddress("127.0.0.1:4321"), false)
+})
+
+test("buildAiArtDirectorPrompt summarizes folder, tags, page plan, and warnings", () => {
+  const dir = "/Users/anuj/Trips/lisbon-2026"
+  const brief = {
+    ...createDefaultBrief("lisbon-2026"),
+    tripTitle: "Lisbon Autumn",
+    targetPages: 8,
+    aboutTrip: { body: "Four days walking hills and tram lines." },
+  }
+  const photos: readonly StudioPhotoEntry[] = [
+    {
+      filename: "cover.jpg",
+      thumbUrl: "/__studio/api/thumb?dir=x&file=cover.jpg",
+      previewUrl: "/__studio/api/image?dir=x&file=cover.jpg",
+      width: 1600,
+      height: 2400,
+      ratio: 0.667,
+      shape: "portrait",
+      focalPoint: { x: 50, y: 40 },
+      topCalm: true,
+      bottomCalm: false,
+      averageColor: "#a05030",
+      tags: ["cover", "fav"],
+    },
+    {
+      filename: "tram-spread.jpg",
+      thumbUrl: "/__studio/api/thumb?dir=x&file=tram-spread.jpg",
+      previewUrl: "/__studio/api/image?dir=x&file=tram-spread.jpg",
+      width: 2400,
+      height: 1500,
+      ratio: 1.6,
+      shape: "landscape",
+      focalPoint: { x: 30, y: 55 },
+      topCalm: false,
+      bottomCalm: true,
+      averageColor: "#c88a4b",
+      tags: ["spread", "fav"],
+    },
+    {
+      filename: "blurry.jpg",
+      thumbUrl: "/__studio/api/thumb?dir=x&file=blurry.jpg",
+      previewUrl: "/__studio/api/image?dir=x&file=blurry.jpg",
+      width: 1200,
+      height: 900,
+      ratio: 1.333,
+      shape: "landscape",
+      focalPoint: { x: 50, y: 50 },
+      topCalm: false,
+      bottomCalm: false,
+      averageColor: "#555555",
+      tags: ["skip"],
+    },
+  ]
+
+  const issue: MagazineIssue = {
+    schemaVersion: MAGAZINE_SCHEMA_VERSION,
+    slug: brief.slug,
+    magazineTitle: brief.magazineTitle,
+    issue: brief.issue,
+    tripTitle: brief.tripTitle,
+    date: brief.date,
+    theme: brief.theme,
+    pages: [
+      {
+        type: "cover",
+        photo: { src: photos[0].previewUrl, alt: "Cover" },
+        title: "Lisbon",
+      },
+      {
+        type: "spread",
+        photo: { src: photos[1].previewUrl, alt: "Tram spread" },
+        title: "Morning tram",
+      },
+      {
+        type: "back-cover",
+        photo: { src: photos[0].previewUrl, alt: "Back" },
+      },
+    ],
+  }
+
+  const prompt = buildAiArtDirectorPrompt({
+    dir,
+    photos,
+    brief,
+    issue,
+    warnings: [
+      {
+        code: "print-multiple-of-4",
+        severity: "warning",
+        message: "Print issues should have a multiple of 4 pages (currently 4 pages).",
+      },
+      {
+        code: "duplicate-photo",
+        severity: "warning",
+        message: 'Photo "cover.jpg" is used multiple times.',
+      },
+    ],
+  })
+
+  assert.match(prompt, /\.agents\/skills\/magazine-art-director\/SKILL\.md/)
+  assert.match(prompt, /\/Users\/anuj\/Trips\/lisbon-2026\/\.magazine-studio\.json/)
+  assert.match(prompt, /3 total · 2 active · 1 skipped \(#skip\)/)
+  assert.match(prompt, /#fav=2, #cover=1, #back=0, #spread=1/)
+  assert.match(prompt, /p\.1 \[recto\] cover: cover\.jpg/)
+  assert.match(prompt, /p\.2-3 \[spread\] spread: tram-spread\.jpg/)
+  assert.match(prompt, /\[warning\] print-multiple-of-4:/)
+  assert.match(prompt, /\[warning\] duplicate-photo:/)
+  assert.match(prompt, /Reload Draft/)
+
+  const emptyDraftPrompt = buildAiArtDirectorPrompt({
+    dir: `${dir}/`,
+    photos,
+    brief,
+    issue: null,
+    warnings: [],
+  })
+  assert.match(emptyDraftPrompt, /No `issue` layout drafted yet/)
+  assert.match(emptyDraftPrompt, /## Current Validation Warnings\n- None\./)
 })

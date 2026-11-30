@@ -16,7 +16,12 @@ import {
   type StudioTripBrief,
 } from "../../types/magazine.ts"
 import type { TravelRegion } from "../../types/domain.ts"
-import { parseMagazineIssue, type ParseResult } from "./schema.ts"
+import { computePageSlots, getPagePhotos } from "./pagination.ts"
+import {
+  parseMagazineIssue,
+  type MagazineValidationWarning,
+  type ParseResult,
+} from "./schema.ts"
 import { isMagazineThemeName, isValidHexColor } from "./themes.ts"
 
 const KNOWN_PHOTO_TAGS: ReadonlySet<PhotoTag> = new Set([
@@ -79,6 +84,21 @@ export function isSafeChildFilename(filename: string): boolean {
     return false
   }
   return true
+}
+
+const LOOPBACK_ADDRESSES: ReadonlySet<string> = new Set([
+  "127.0.0.1",
+  "::1",
+  "::ffff:127.0.0.1",
+])
+
+/**
+ * Returns `true` only for explicit localhost loopback socket addresses
+ * (`127.0.0.1`, `::1`, or `::ffff:127.0.0.1`).
+ */
+export function isLoopbackAddress(remoteAddress: string | undefined): boolean {
+  if (!remoteAddress) return false
+  return LOOPBACK_ADDRESSES.has(remoteAddress.trim().toLowerCase())
 }
 
 export function classifyPhotoShape(width: number, height: number): PhotoShape {
@@ -963,4 +983,147 @@ export function formatTravelMarkdown(input: {
   }
 
   return `${lines.join("\n")}\n`
+}
+
+function extractPhotoLabel(src: string): string {
+  if (src.startsWith("/__studio/api/")) {
+    try {
+      const parsed = new URL(src, "http://localhost")
+      const file = parsed.searchParams.get("file")
+      if (file) return file
+    } catch {
+      // Fall back to path basename below
+    }
+  }
+  const slashIdx = Math.max(src.lastIndexOf("/"), src.lastIndexOf("\\"))
+  return slashIdx >= 0 ? src.slice(slashIdx + 1) || src : src
+}
+
+function formatThemeSummary(theme: MagazineThemeSpec): string {
+  if (theme.kind === "named") {
+    return theme.accentOverride
+      ? `${theme.name} (accent override ${theme.accentOverride})`
+      : theme.name
+  }
+  return `custom (${theme.colors.accent} / paper ${theme.colors.paper})`
+}
+
+/**
+ * Builds a self-contained AI Art Director prompt summarizing the active Studio
+ * folder, curated photo tags/shapes, trip brief, page plan, and validation warnings.
+ */
+export function buildAiArtDirectorPrompt(input: {
+  readonly dir: string
+  readonly photos: readonly StudioPhotoEntry[]
+  readonly brief: StudioTripBrief
+  readonly issue: MagazineIssue | null
+  readonly warnings: readonly MagazineValidationWarning[]
+}): string {
+  const normalizedDir = input.dir.trim().replace(/[\\/]+$/, "")
+  const draftPath = normalizedDir
+    ? `${normalizedDir}/.magazine-studio.json`
+    : ".magazine-studio.json"
+
+  const tagCounts: Record<PhotoTag, number> = {
+    fav: 0,
+    cover: 0,
+    back: 0,
+    spread: 0,
+    us: 0,
+    food: 0,
+    detail: 0,
+    skip: 0,
+  }
+  const shapeCounts: Record<PhotoShape, number> = {
+    portrait: 0,
+    tall: 0,
+    landscape: 0,
+    panorama: 0,
+    square: 0,
+  }
+
+  for (const photo of input.photos) {
+    for (const tag of photo.tags) {
+      tagCounts[tag] += 1
+    }
+    if (!photo.tags.includes("skip")) {
+      shapeCounts[photo.shape] += 1
+    }
+  }
+
+  const activeCount = input.photos.length - tagCounts.skip
+  const { brief, issue, warnings } = input
+
+  const articleFlags = [
+    brief.aboutTrip ? "aboutTrip" : null,
+    brief.bestWorst && brief.bestWorst.length > 0 ? "bestWorst" : null,
+    brief.thingsWeLoved && brief.thingsWeLoved.length > 0 ? "thingsWeLoved" : null,
+    brief.quote ? "quote" : null,
+    brief.credits && brief.credits.length > 0 ? "credits" : null,
+  ].filter((item): item is string => item !== null)
+
+  const lines: string[] = [
+    "Act as my Travel Magazine Art Director using `.agents/skills/magazine-art-director/SKILL.md` (with `tools/magazine/layouts.json` and `src/types/magazine.ts`).",
+    "",
+    "## Workspace",
+    `- Photo folder: \`${normalizedDir || input.dir}\``,
+    `- Studio draft JSON: \`${draftPath}\``,
+    "",
+    "## Trip Brief",
+    `- Issue: ${brief.magazineTitle} ${brief.issue} — "${brief.tripTitle}" (slug: \`${brief.slug}\`)`,
+    `- When & Where: ${brief.date} · ${brief.city}, ${brief.country} (${brief.region})`,
+    `- Target length: ${brief.targetPages} print pages · Theme: ${formatThemeSummary(brief.theme)}`,
+    `- Structured inputs: ${brief.routeStops.length} route stops, ${brief.numbers.length} numbers, articles: ${articleFlags.length > 0 ? articleFlags.join(", ") : "none"}`,
+    "",
+    "## Photo Pool Summary",
+    `- Counts: ${input.photos.length} total · ${activeCount} active · ${tagCounts.skip} skipped (#skip)`,
+    `- Tags: #fav=${tagCounts.fav}, #cover=${tagCounts.cover}, #back=${tagCounts.back}, #spread=${tagCounts.spread}, #us=${tagCounts.us}, #food=${tagCounts.food}, #detail=${tagCounts.detail}`,
+    `- Active shapes: portrait=${shapeCounts.portrait}, tall=${shapeCounts.tall}, landscape=${shapeCounts.landscape}, panorama=${shapeCounts.panorama}, square=${shapeCounts.square}`,
+    "",
+    "## Current Page Plan",
+  ]
+
+  if (issue && issue.pages.length > 0) {
+    const slots = computePageSlots(issue.pages)
+    const totalPrintPages = slots[slots.length - 1]?.endPage ?? 0
+    lines.push(
+      `Current draft has ${slots.length} layout entries (${totalPrintPages} print pages):`,
+    )
+    for (const slot of slots) {
+      const page = issue.pages[slot.pageIndex]
+      const pageLabel =
+        slot.startPage === slot.endPage
+          ? `p.${slot.startPage}`
+          : `p.${slot.startPage}-${slot.endPage}`
+      const photoNames = page
+        ? getPagePhotos(page).map((p) => extractPhotoLabel(p.src))
+        : []
+      const photoSummary =
+        photoNames.length > 0 ? photoNames.join(", ") : "(no photos)"
+      lines.push(`- ${pageLabel} [${slot.side}] ${slot.type}: ${photoSummary}`)
+    }
+  } else {
+    lines.push("- No `issue` layout drafted yet (`issue` is null).")
+  }
+
+  lines.push("", "## Current Validation Warnings")
+  if (warnings.length === 0) {
+    lines.push("- None.")
+  } else {
+    for (const warning of warnings) {
+      lines.push(`- [${warning.severity}] ${warning.code}: ${warning.message}`)
+    }
+  }
+
+  lines.push(
+    "",
+    "## Task",
+    `1. Read \`${draftPath}\` in full (plus \`tools/magazine/layouts.json\` and \`src/types/magazine.ts\`).`,
+    "2. Present a clean page-by-page plan (facing pairs `2|3`, `4|5`, ...) and optionally 2-3 creative layout alternatives.",
+    `3. Write the updated \`schemaVersion: 1\` \`issue\` JSON into \`${draftPath}\` (keeping existing \`brief\`, \`photos\`, and \`/__studio/api/image?dir=...&file=...\` URLs intact).`,
+    "4. Validate the saved JSON with `parseMagazineIssue` and `validateMagazineIssue(issue, { printMode: true })`.",
+    "5. Tell me when ready so I can click **Reload Draft** in `/studio` to inspect the live spreads.",
+  )
+
+  return lines.join("\n")
 }

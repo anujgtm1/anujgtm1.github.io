@@ -51,9 +51,11 @@ export {
 export type { TypstExportOptions } from "./typstExporter.ts"
 export {
   ALL_PHOTO_TAGS,
+  buildAiArtDirectorPrompt,
   classifyPhotoShape,
   createDefaultBrief,
   formatTravelMarkdown,
+  isLoopbackAddress,
   isPhotoTag,
   isSafeChildFilename,
   isTravelRegion,

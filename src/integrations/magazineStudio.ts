@@ -16,6 +16,7 @@ import {
   exportIssueToTypst,
   formatTravelMarkdown,
   generateAutoIssue,
+  isLoopbackAddress,
   isSafeChildFilename,
   isValidSlug,
   parseMagazineIssue,
@@ -796,6 +797,13 @@ function studioApiPlugin(rootDir: string): Plugin {
     const rawUrl = req.url ?? ""
     if (!rawUrl.startsWith("/__studio/api/")) {
       return false
+    }
+
+    if (!isLoopbackAddress(req.socket?.remoteAddress)) {
+      sendJson(res, 403, {
+        error: "Magazine Studio API is restricted to localhost loopback requests.",
+      })
+      return true
     }
 
     const url = new URL(rawUrl, "http://localhost")

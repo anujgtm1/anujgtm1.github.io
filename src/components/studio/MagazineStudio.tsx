@@ -25,6 +25,7 @@ import {
   MAGAZINE_THEME_NAMES,
   MAGAZINE_THEMES,
   TRAVEL_REGIONS,
+  buildAiArtDirectorPrompt,
   computePageSlots,
   getLayoutDefinition,
   isTravelRegion,
@@ -147,6 +148,7 @@ export default function MagazineStudio() {
     "idle" | "dirty" | "saving" | "saved" | "error"
   >("idle")
   const [busyAction, setBusyAction] = createSignal<string | null>(null)
+  const [copiedPrompt, setCopiedPrompt] = createSignal(false)
   const [toast, setToast] = createSignal<StudioToast | null>(null)
 
   // Focal Point Modal State
@@ -155,6 +157,7 @@ export default function MagazineStudio() {
   let focalDialogRef: HTMLDialogElement | undefined
   let focalStageRef: HTMLDivElement | undefined
   let saveTimer: ReturnType<typeof setTimeout> | undefined
+  let copyFeedbackTimer: ReturnType<typeof setTimeout> | undefined
 
   onMount(() => {
     void (async () => {
@@ -203,6 +206,7 @@ export default function MagazineStudio() {
 
     onCleanup(() => {
       if (saveTimer !== undefined) clearTimeout(saveTimer)
+      if (copyFeedbackTimer !== undefined) clearTimeout(copyFeedbackTimer)
       cleanupFallback?.()
     })
   })
@@ -247,13 +251,20 @@ export default function MagazineStudio() {
     }
   }
 
-  async function scanFolder(targetDir: string): Promise<void> {
+  async function scanFolder(
+    targetDir: string,
+    opts?: { readonly reload?: boolean },
+  ): Promise<void> {
     const trimmed = targetDir.trim()
     if (!trimmed) {
       setToast({ kind: "error", title: "Enter a local folder path first." })
       return
     }
-    setBusyAction("scan")
+    if (saveTimer !== undefined) {
+      clearTimeout(saveTimer)
+      saveTimer = undefined
+    }
+    setBusyAction(opts?.reload ? "reload" : "scan")
     setToast(null)
     try {
       const data = await postJson<StudioScanResponse>("/__studio/api/scan", {
@@ -269,17 +280,64 @@ export default function MagazineStudio() {
       setSaveState("saved")
       setToast({
         kind: "info",
-        title: `Scanned ${data.photos.length} photos`,
+        title: opts?.reload
+          ? `Reloaded draft (${data.photos.length} photos)`
+          : `Scanned ${data.photos.length} photos`,
         detail: data.dir,
       })
     } catch (err) {
       setToast({
         kind: "error",
-        title: "Folder scan failed",
+        title: opts?.reload ? "Draft reload failed" : "Folder scan failed",
         detail: err instanceof Error ? err.message : String(err),
       })
     } finally {
       setBusyAction(null)
+    }
+  }
+
+  async function handleReloadDraft(): Promise<void> {
+    const dir = activeDir()
+    if (!dir) return
+    await scanFolder(dir, { reload: true })
+  }
+
+  async function handleCopyAiPrompt(): Promise<void> {
+    const dir = activeDir()
+    const currentBrief = brief()
+    if (!dir || !currentBrief) return
+    const prompt = buildAiArtDirectorPrompt({
+      dir,
+      photos: photos(),
+      brief: currentBrief,
+      issue: issue(),
+      warnings: issueWarnings(),
+    })
+    try {
+      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(prompt)
+        setCopiedPrompt(true)
+        if (copyFeedbackTimer !== undefined) clearTimeout(copyFeedbackTimer)
+        copyFeedbackTimer = setTimeout(() => setCopiedPrompt(false), 2500)
+        setToast({
+          kind: "info",
+          title: "AI Art Director prompt copied to clipboard",
+          detail:
+            "Paste into your AI chat, then click Reload Draft after it edits .magazine-studio.json.",
+        })
+      } else {
+        setToast({
+          kind: "error",
+          title: "Clipboard API unavailable in this browser context",
+          detail: "Run Studio on http://localhost to enable 1-click clipboard copy.",
+        })
+      }
+    } catch (err) {
+      setToast({
+        kind: "error",
+        title: "Could not copy AI prompt",
+        detail: err instanceof Error ? err.message : String(err),
+      })
     }
   }
 
@@ -673,6 +731,22 @@ export default function MagazineStudio() {
               onClick={() => void saveDraftNow(false)}
             >
               Save Draft
+            </button>
+            <button
+              type="button"
+              class="studio-btn"
+              disabled={!activeDir() || busyAction() !== null}
+              onClick={() => void handleReloadDraft()}
+            >
+              {busyAction() === "reload" ? "Reloading…" : "Reload Draft"}
+            </button>
+            <button
+              type="button"
+              class="studio-btn"
+              disabled={!activeDir() || !brief() || busyAction() !== null}
+              onClick={() => void handleCopyAiPrompt()}
+            >
+              {copiedPrompt() ? "Copied AI Prompt" : "Copy AI Prompt"}
             </button>
             <button
               type="button"
