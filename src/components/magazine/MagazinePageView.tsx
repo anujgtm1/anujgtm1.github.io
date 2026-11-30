@@ -2008,7 +2008,7 @@ export default function MagazinePageView(props: MagazinePageViewProps) {
 
   return (
     <article
-      class={`mag-page ${isDoubleSpreadFull() ? "mag-page--double-spread" : ""} ${isFluidMobile() ? "mag-page--fluid-mobile" : ""} ${spreadSideClass()}`}
+      class={`mag-page not-prose ${isDoubleSpreadFull() ? "mag-page--double-spread" : ""} ${isFluidMobile() ? "mag-page--fluid-mobile" : ""} ${spreadSideClass()}`}
       aria-label={
         props.pageNumberEnd !== undefined
           ? `Magazine pages ${props.pageNumber} to ${props.pageNumberEnd}`
