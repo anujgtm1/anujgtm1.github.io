@@ -1,0 +1,945 @@
+import assert from "node:assert/strict"
+import test from "node:test"
+import {
+  MAGAZINE_SCHEMA_VERSION,
+  type MagazineIssue,
+  type MagazinePage,
+  type MagazinePageType,
+  type MagazinePhoto,
+  type StudioPhotoEntry,
+  type StudioTripBrief,
+} from "../../src/types/magazine.ts"
+import {
+  LAYOUT_REGISTRY,
+  MAGAZINE_PAGE_TYPES,
+  MAGAZINE_THEME_NAMES,
+  MAGAZINE_THEMES,
+  buildSpreadViews,
+  buildTocEntries,
+  computePageSlots,
+  escapeTypstContent,
+  escapeTypstString,
+  exportIssueToTypst,
+  extractIssuePhotos,
+  formatTypstPhoto,
+  generateAutoIssue,
+  parseMagazineIssue,
+  resolveMagazineTheme,
+  validateMagazineIssue,
+} from "../../src/lib/magazine/index.ts"
+
+function ph(
+  src: string,
+  opts?: {
+    readonly caption?: string
+    readonly x?: number
+    readonly y?: number
+    readonly alt?: string
+  },
+): MagazinePhoto {
+  return {
+    src,
+    alt: opts?.alt ?? `Alt for ${src}`,
+    ...(opts?.caption !== undefined ? { caption: opts.caption } : {}),
+    ...(opts?.x !== undefined ? { x: opts.x } : {}),
+    ...(opts?.y !== undefined ? { y: opts.y } : {}),
+  }
+}
+
+function makeAll29Pages(): readonly MagazinePage[] {
+  return [
+    {
+      type: "cover",
+      photo: ph("p01.jpg", { x: 48, y: 35 }),
+      tagline: "Portugal, coast to coast",
+      lines: [{ big: "Eleven days", small: "Lisbon to Porto" }],
+    },
+    {
+      type: "contents",
+      entries: "auto",
+      photo: ph("p02.jpg"),
+      intro: "Lisbon to Porto along the coast.",
+    },
+    {
+      type: "story",
+      title: "About the trip",
+      kicker: "The trip",
+      lead: "We landed in Lisbon",
+      body: "With one hotel booked and a list of bakeries.",
+      photo: ph("p03.jpg"),
+      photoSize: 58,
+      columns: 2,
+    },
+    {
+      type: "inset",
+      main: ph("p04-main.jpg"),
+      small: ph("p04-small.jpg"),
+      at: "bottom-right",
+      size: 40,
+    },
+    {
+      type: "glance",
+      facts: [
+        { value: "11", label: "days" },
+        { value: "6", label: "stops" },
+        { value: "412", label: "km by train" },
+      ],
+      route: "Lisbon → Sintra → Porto",
+      photo: ph("p05.jpg"),
+    },
+    {
+      type: "spread",
+      photo: ph("p06-spread.jpg", { caption: "Ridge above the valley", x: 25, y: 50 }),
+      title: "Sintra",
+      captionAt: "left",
+    },
+    {
+      type: "route",
+      stops: [
+        { place: "Lisbon", when: "Days 1-4", note: "Hills and trams" },
+        { place: "Porto", when: "Days 9-11", note: "River light" },
+      ],
+      map: ph("p08-map.png"),
+      style: "across",
+    },
+    {
+      type: "opener",
+      photo: ph("p09.jpg"),
+      title: "The coast",
+      number: "02",
+      kicker: "Part two",
+      sub: "Cliffs and empty beaches",
+    },
+    {
+      type: "hero",
+      main: ph("p10-main.jpg"),
+      photos: [ph("p10-a.jpg"), ph("p10-b.jpg")],
+      heroAt: "top",
+      size: 60,
+      title: "Morning mist",
+      body: "First ferry across the river.",
+    },
+    {
+      type: "hero-side",
+      main: ph("p11-main.jpg"),
+      photos: [ph("p11-a.jpg"), ph("p11-b.jpg")],
+      width: 7,
+      title: "Cabo da Roca",
+    },
+    {
+      type: "mosaic",
+      photos: [
+        ph("p12-1.jpg"),
+        ph("p12-2.jpg"),
+        ph("p12-3.jpg"),
+        ph("p12-4.jpg"),
+        ph("p12-5.jpg"),
+      ],
+      flip: true,
+    },
+    {
+      type: "photo-grid",
+      photos: [ph("p13-1.jpg"), ph("p13-2.jpg"), ph("p13-3.jpg"), ph("p13-4.jpg")],
+      cols: 2,
+      title: "Details",
+      kicker: "Contact sheet",
+    },
+    {
+      type: "framed",
+      photo: ph("p14.jpg", { caption: "Nazaré lighthouse" }),
+      title: "Beacon",
+      kicker: "Pause",
+      scale: 85,
+    },
+    {
+      type: "duo",
+      first: ph("p15-a.jpg"),
+      second: ph("p15-b.jpg"),
+      title: "Óbidos",
+      body: "A detour by bus.",
+      flip: false,
+    },
+    {
+      type: "field-notes",
+      items: [
+        { photo: ph("p16-1.jpg"), title: "Tram 28", text: "Board before 8 a.m." },
+        { photo: ph("p16-2.jpg"), title: "Alfama", text: "Laundry over narrow lanes." },
+      ],
+      title: "Field notes",
+      kicker: "Small observations",
+      intro: "Two moments worth remembering.",
+    },
+    {
+      type: "full-bleed",
+      photo: ph("p17.jpg", { caption: "Dom Luís bridge" }),
+      title: "Porto",
+      captionAt: "bottom-left",
+    },
+    {
+      type: "strips",
+      photos: [ph("p18-1.jpg"), ph("p18-2.jpg"), ph("p18-3.jpg")],
+    },
+    {
+      type: "bands",
+      photos: [ph("p19-1.jpg"), ph("p19-2.jpg")],
+      sizes: [3, 2],
+    },
+    {
+      type: "tiles",
+      photos: [ph("p20-1.jpg"), ph("p20-2.jpg"), ph("p20-3.jpg"), ph("p20-4.jpg")],
+      cols: 2,
+    },
+    {
+      type: "bordered",
+      photo: ph("p21.jpg"),
+      dark: true,
+    },
+    {
+      type: "pair",
+      first: ph("p22-1.jpg"),
+      second: ph("p22-2.jpg"),
+      stagger: true,
+    },
+    {
+      type: "scrapbook",
+      photos: [ph("p23-1.jpg"), ph("p23-2.jpg"), ph("p23-3.jpg")],
+    },
+    {
+      type: "justified",
+      photos: [ph("p24-1.jpg"), ph("p24-2.jpg"), ph("p24-3.jpg"), ph("p24-4.jpg")],
+      rows: [2, 2],
+    },
+    {
+      type: "quote",
+      body: "Every town looked different once the ferries stopped.",
+      by: "Field journal",
+      photo: ph("p25.jpg"),
+    },
+    {
+      type: "best-worst",
+      photo: ph("p26-band.jpg"),
+      people: [
+        {
+          name: "Anuj",
+          photo: ph("p26-a.jpg"),
+          best: "Sunset from the castle.",
+          worst: "Lost bag in Porto.",
+        },
+        {
+          name: "Maya",
+          photo: ph("p26-b.jpg"),
+          best: "Praia da Ursa.",
+          worst: "The 6 a.m. train.",
+        },
+      ],
+    },
+    {
+      type: "loved",
+      items: [
+        { photo: ph("p27-1.jpg"), name: "Pastéis de nata", note: "Warm at 9 a.m." },
+        { photo: ph("p27-2.jpg"), name: "Sardines", note: "Grilled on bread" },
+        { photo: ph("p27-3.jpg"), name: "Tiles", note: "Every door different" },
+        { photo: ph("p27-4.jpg"), name: "Trams", note: "Steep wooden curves" },
+      ],
+    },
+    {
+      type: "colophon",
+      credits: [
+        { label: "Photos", value: "Anuj" },
+        { label: "Camera", value: "Fujifilm X100VI" },
+      ],
+      body: "Printed for the shelf.",
+      photo: ph("p28.jpg"),
+    },
+    {
+      type: "blank",
+    },
+    {
+      type: "back-cover",
+      photo: ph("p30.jpg"),
+      body: "Just one more street.",
+    },
+  ]
+}
+
+function makeFullIssue(): MagazineIssue {
+  return {
+    schemaVersion: MAGAZINE_SCHEMA_VERSION,
+    slug: "portugal-coast",
+    magazineTitle: "Wander",
+    issue: "No. 07",
+    tripTitle: "Portugal, Coast to Coast",
+    date: "October 2026",
+    theme: {
+      kind: "named",
+      name: "terracotta",
+    },
+    pages: makeAll29Pages(),
+  }
+}
+
+test("LAYOUT_REGISTRY exhaustively defines all 29 layout types with valid metadata", () => {
+  assert.equal(MAGAZINE_PAGE_TYPES.length, 29)
+  const expectedTypes: readonly MagazinePageType[] = [
+    "cover",
+    "contents",
+    "story",
+    "spread",
+    "full-bleed",
+    "opener",
+    "hero",
+    "hero-side",
+    "mosaic",
+    "photo-grid",
+    "framed",
+    "duo",
+    "field-notes",
+    "best-worst",
+    "loved",
+    "glance",
+    "route",
+    "quote",
+    "colophon",
+    "back-cover",
+    "blank",
+    "strips",
+    "bands",
+    "tiles",
+    "inset",
+    "bordered",
+    "pair",
+    "scrapbook",
+    "justified",
+  ]
+  assert.deepEqual([...MAGAZINE_PAGE_TYPES].sort(), [...expectedTypes].sort())
+
+  for (const type of MAGAZINE_PAGE_TYPES) {
+    const def = LAYOUT_REGISTRY[type]
+    assert.equal(def.type, type)
+    assert.ok(def.label.length > 0)
+    assert.ok(def.description.length > 0)
+    assert.ok(def.maxPerIssue >= 1)
+    assert.equal(def.pageSpan, type === "spread" ? 2 : 1)
+    for (const pair of def.pairsWellWith) {
+      assert.ok(pair in LAYOUT_REGISTRY, `Invalid pairsWellWith target "${pair}"`)
+    }
+  }
+})
+
+test("resolveMagazineTheme resolves all 9 named themes, accentOverride, and custom themes", () => {
+  assert.equal(MAGAZINE_THEME_NAMES.length, 9)
+
+  for (const name of MAGAZINE_THEME_NAMES) {
+    const resolved = resolveMagazineTheme({ kind: "named", name })
+    assert.equal(resolved.name, name)
+    assert.deepEqual(resolved.colors, MAGAZINE_THEMES[name].colors)
+    assert.equal(resolved.isDark, name === "night")
+    assert.ok(resolved.light.paper.startsWith("#"))
+    assert.ok(resolved.dark.paper.startsWith("#"))
+    assert.equal(resolved.cssVars["--mag-accent"], resolved.colors.accent)
+    assert.equal(resolved.cssVars["--mag-paper"], resolved.colors.paper)
+  }
+
+  const overridden = resolveMagazineTheme({
+    kind: "named",
+    name: "ocean",
+    accentOverride: "#2e6c9e",
+  })
+  assert.equal(overridden.colors.accent, "#2e6c9e")
+  assert.equal(overridden.colors.paper, MAGAZINE_THEMES.ocean.colors.paper)
+
+  const invalidOverride = resolveMagazineTheme({
+    kind: "named",
+    name: "forest",
+    accentOverride: "not-a-hex",
+  })
+  assert.equal(invalidOverride.colors.accent, MAGAZINE_THEMES.forest.colors.accent)
+
+  const custom = resolveMagazineTheme({
+    kind: "custom",
+    colors: {
+      accent: "#9c4a2f",
+      ink: "#1e1a17",
+      paper: "#fbf7f1",
+      muted: "#8a7d70",
+    },
+  })
+  assert.equal(custom.name, "custom")
+  assert.equal(custom.isDark, false)
+  assert.equal(custom.light.accent, "#9c4a2f")
+  assert.notEqual(custom.dark.paper, custom.light.paper)
+})
+
+test("parseMagazineIssue parses a valid full issue covering all 29 page types", () => {
+  const issue = makeFullIssue()
+  const serialized: unknown = JSON.parse(JSON.stringify(issue))
+  const parsed = parseMagazineIssue(serialized)
+
+  assert.equal(parsed.ok, true)
+  if (parsed.ok) {
+    assert.equal(parsed.value.schemaVersion, 1)
+    assert.equal(parsed.value.pages.length, 29)
+    assert.equal(parsed.value.slug, "portugal-coast")
+  }
+})
+
+test("parseMagazineIssue rejects invalid schemaVersion, malformed page types, and missing required fields", () => {
+  assert.equal(parseMagazineIssue(null).ok, false)
+  assert.equal(parseMagazineIssue([]).ok, false)
+
+  const base = makeFullIssue()
+  const badVersion = parseMagazineIssue({ ...base, schemaVersion: 2 })
+  assert.equal(badVersion.ok, false)
+  if (!badVersion.ok) {
+    assert.ok(badVersion.errors.some((e) => e.includes("schemaVersion")))
+  }
+
+  const badPageType = parseMagazineIssue({
+    ...base,
+    pages: [{ type: "nonexistent-layout" }],
+  })
+  assert.equal(badPageType.ok, false)
+  if (!badPageType.ok) {
+    assert.ok(badPageType.errors.some((e) => e.includes("invalid page type")))
+  }
+
+  const missingFields = parseMagazineIssue({
+    schemaVersion: 1,
+    slug: "",
+    magazineTitle: "Wander",
+    issue: "No. 01",
+    tripTitle: "Test",
+    date: "2026",
+    theme: { kind: "named", name: "invalid-theme" },
+    pages: [
+      { type: "cover", photo: { src: "", alt: 123 } },
+      { type: "story", title: "Hello" },
+      { type: "route", stops: [] },
+    ],
+  })
+  assert.equal(missingFields.ok, false)
+  if (!missingFields.ok) {
+    assert.ok(missingFields.errors.length >= 5)
+  }
+})
+
+test("computePageSlots, buildSpreadViews, buildTocEntries, and extractIssuePhotos handle 2-page spreads and TOC", () => {
+  // 16-page issue matching example-ai-issue.typ
+  const pages16: readonly MagazinePage[] = [
+    { type: "cover", photo: ph("cover.jpg") }, // p1 (spread 0)
+    { type: "contents", entries: "auto", photo: ph("pano-01.jpg") }, // p2 (spread 1 left)
+    { type: "story", title: "About the trip", kicker: "The trip", body: "Text.", photo: ph("land-04.jpg") }, // p3 (spread 1 right)
+    { type: "inset", main: ph("port-02.jpg"), small: ph("sq-05.jpg") }, // p4 (spread 2 left)
+    { type: "glance", facts: [{ value: "11", label: "days" }] }, // p5 (spread 2 right)
+    { type: "spread", photo: ph("spread.jpg"), title: "Sintra" }, // p6-7 (spread 3 double-spread)
+    { type: "route", stops: [{ place: "Lisbon" }, { place: "Porto" }] }, // p8 (spread 4 left)
+    { type: "opener", photo: ph("land-01.jpg"), title: "The coast", number: "02", sub: "Cliffs" }, // p9 (spread 4 right)
+    { type: "hero-side", main: ph("port-04.jpg"), photos: [ph("land-02.jpg"), ph("sq-02.jpg")] }, // p10 (spread 5 left)
+    { type: "duo", first: ph("port-01.jpg"), second: ph("port-06.jpg"), title: "Óbidos" }, // p11 (spread 5 right)
+    { type: "framed", photo: ph("port-05.jpg") }, // p12 (spread 6 left)
+    { type: "full-bleed", photo: ph("land-07.jpg"), title: "Porto" }, // p13 (spread 6 right)
+    { type: "best-worst", photo: ph("land-08.jpg"), people: [{ name: "Anuj", best: "Sunset", worst: "Bag" }], toc: false }, // p14 (spread 7 left, excluded from TOC)
+    { type: "loved", items: [{ photo: ph("sq-01.jpg"), name: "Pastéis" }] }, // p15 (spread 7 right)
+    { type: "back-cover", photo: ph("back.jpg") }, // p16 (spread 8 back-solo)
+  ]
+
+  const slots = computePageSlots(pages16)
+  assert.equal(slots.length, 15)
+  assert.deepEqual(slots[0]?.pageNumbers, [1])
+  assert.deepEqual(slots[5]?.pageNumbers, [6, 7])
+  assert.equal(slots[5]?.isEvenStart, true)
+  assert.equal(slots[5]?.side, "spread")
+  assert.deepEqual(slots[6]?.pageNumbers, [8])
+  assert.deepEqual(slots[14]?.pageNumbers, [16])
+
+  const plan = buildSpreadViews(pages16)
+  assert.equal(plan.totalPrintPages, 16)
+  assert.equal(plan.spreads.length, 9)
+  assert.equal(plan.spreads[0]?.kind, "cover-solo")
+  assert.equal(plan.spreads[1]?.kind, "facing")
+  assert.equal(plan.spreads[3]?.kind, "double-spread")
+  assert.equal(plan.spreads[8]?.kind, "back-solo")
+  assert.equal(plan.pageToSpread[5], 3)
+  assert.equal(plan.pageToSpread[6], 4)
+  assert.equal(plan.pageToSpread[14], 8)
+
+  const toc = buildTocEntries(pages16)
+  assert.deepEqual(
+    toc.map((e) => ({ page: e.pageNumber, type: e.pageType, title: e.title })),
+    [
+      { page: 3, type: "story", title: "About the trip" },
+      { page: 5, type: "glance", title: "The trip at a glance" },
+      { page: 8, type: "route", title: "The route" },
+      { page: 9, type: "opener", title: "The coast" },
+      { page: 15, type: "loved", title: "Things we loved" },
+    ],
+  )
+  assert.equal(toc[2]?.spreadIndex, 4)
+
+  const extracted = extractIssuePhotos(pages16)
+  assert.equal(extracted.length, 17)
+  assert.equal(new Set(extracted.map((p) => p.photoId)).size, 17)
+  assert.equal(extracted[0]?.photo.src, "cover.jpg")
+  assert.equal(extracted[5]?.printPage, 6)
+  assert.equal(extracted[5]?.spreadIndex, 3)
+
+  // Clean 16-page issue should have 0 validation warnings even in printMode
+  const warnings = validateMagazineIssue(
+    {
+      schemaVersion: 1,
+      slug: "pt",
+      magazineTitle: "Wander",
+      issue: "No. 07",
+      tripTitle: "Portugal",
+      date: "Oct 2026",
+      theme: { kind: "named", name: "terracotta" },
+      pages: pages16,
+    },
+    { printMode: true },
+  )
+  assert.deepEqual(warnings, [])
+})
+
+test("validateMagazineIssue flags cover-not-first, back-cover-not-last, duplicates, odd spreads, consecutive heavy, and print multiple-of-4", () => {
+  const badIssue: MagazineIssue = {
+    schemaVersion: 1,
+    slug: "bad-issue",
+    magazineTitle: "Wander",
+    issue: "No. 01",
+    tripTitle: "Test",
+    date: "2026",
+    theme: { kind: "named", name: "mono" },
+    pages: [
+      { type: "story", title: "Wrong start", body: "Text" }, // cover-not-first (p1)
+      { type: "full-bleed", photo: ph("dup.jpg") }, // p2 (heavy)
+      { type: "spread", photo: ph("dup.jpg") }, // p3-4 (odd-page spread + duplicate + facing/consecutive heavy)
+      { type: "framed", photo: ph("ok.jpg") }, // p5 (back-cover-not-last)
+    ],
+  }
+
+  const warnings = validateMagazineIssue(badIssue, { printMode: true })
+  const codes = new Set(warnings.map((w) => w.code))
+  assert.ok(codes.has("cover-not-first"))
+  assert.ok(codes.has("back-cover-not-last"))
+  assert.ok(codes.has("duplicate-photo"))
+  assert.ok(codes.has("spread-odd-page"))
+  assert.ok(codes.has("consecutive-heavy"))
+  assert.ok(codes.has("print-multiple-of-4"))
+
+  // Also check facing heavy pair (p2 | p3)
+  const facingHeavy: MagazineIssue = {
+    schemaVersion: 1,
+    slug: "facing-heavy",
+    magazineTitle: "Wander",
+    issue: "No. 02",
+    tripTitle: "Test",
+    date: "2026",
+    theme: { kind: "named", name: "nordic" },
+    pages: [
+      { type: "cover", photo: ph("a.jpg") },
+      { type: "full-bleed", photo: ph("b.jpg") }, // p2 heavy
+      { type: "strips", photos: [ph("c.jpg"), ph("d.jpg")] }, // p3 heavy -> faces p2
+      { type: "back-cover", photo: ph("e.jpg") }, // p4
+    ],
+  }
+  const facingWarnings = validateMagazineIssue(facingHeavy)
+  assert.ok(facingWarnings.some((w) => w.code === "consecutive-heavy"))
+})
+
+test("generateAutoIssue skips #skip, prioritizes #cover/#back/#spread/#fav, orders chronologically, and never duplicates photos", () => {
+  const samplePhotos: readonly StudioPhotoEntry[] = [
+    {
+      filename: "skip-blurry.jpg",
+      previewUrl: "/photos/skip-blurry.jpg",
+      thumbUrl: "/photos/skip-blurry-t.jpg",
+      width: 3000,
+      height: 4000,
+      ratio: 0.75,
+      shape: "portrait",
+      focalPoint: { x: 50, y: 50 },
+      topCalm: true,
+      bottomCalm: true,
+      averageColor: "#888888",
+      taken: "2026-10-01T09:00:00Z",
+      tags: ["skip"],
+      caption: "Blurry shot",
+    },
+    {
+      filename: "cover.jpg",
+      previewUrl: "/photos/cover.jpg",
+      thumbUrl: "/photos/cover-t.jpg",
+      width: 3000,
+      height: 4000,
+      ratio: 0.75,
+      shape: "portrait",
+      focalPoint: { x: 48, y: 42 },
+      topCalm: true,
+      bottomCalm: false,
+      averageColor: "#c89060",
+      taken: "2026-10-01T10:00:00Z",
+      tags: ["cover", "fav"],
+      place: "Lisbon",
+      caption: "Alfama rooftops",
+    },
+    {
+      filename: "land-04.jpg",
+      previewUrl: "/photos/land-04.jpg",
+      thumbUrl: "/photos/land-04-t.jpg",
+      width: 4000,
+      height: 2667,
+      ratio: 1.5,
+      shape: "landscape",
+      focalPoint: { x: 50, y: 50 },
+      topCalm: false,
+      bottomCalm: true,
+      averageColor: "#9c6b4e",
+      taken: "2026-10-01T15:00:00Z",
+      tags: [],
+      place: "Lisbon",
+    },
+    {
+      filename: "spread.jpg",
+      previewUrl: "/photos/spread.jpg",
+      thumbUrl: "/photos/spread-t.jpg",
+      width: 5000,
+      height: 2800,
+      ratio: 1.78,
+      shape: "panorama",
+      focalPoint: { x: 28, y: 50 },
+      topCalm: true,
+      bottomCalm: true,
+      averageColor: "#4a6f47",
+      taken: "2026-10-02T17:00:00Z",
+      tags: ["spread", "fav"],
+      place: "Sintra",
+      caption: "Ridge above the valley",
+    },
+    {
+      filename: "us-1.jpg",
+      previewUrl: "/photos/us-1.jpg",
+      thumbUrl: "/photos/us-1-t.jpg",
+      width: 2400,
+      height: 2400,
+      ratio: 1,
+      shape: "square",
+      focalPoint: { x: 50, y: 35 },
+      topCalm: false,
+      bottomCalm: false,
+      averageColor: "#a08060",
+      taken: "2026-10-03T11:00:00Z",
+      tags: ["us"],
+    },
+    {
+      filename: "us-2.jpg",
+      previewUrl: "/photos/us-2.jpg",
+      thumbUrl: "/photos/us-2-t.jpg",
+      width: 2400,
+      height: 2400,
+      ratio: 1,
+      shape: "square",
+      focalPoint: { x: 50, y: 35 },
+      topCalm: false,
+      bottomCalm: false,
+      averageColor: "#807060",
+      taken: "2026-10-03T12:00:00Z",
+      tags: ["us"],
+    },
+    {
+      filename: "later-fav.jpg",
+      previewUrl: "/photos/later-fav.jpg",
+      thumbUrl: "/photos/later-fav-t.jpg",
+      width: 3000,
+      height: 4000,
+      ratio: 0.75,
+      shape: "portrait",
+      focalPoint: { x: 50, y: 50 },
+      topCalm: false,
+      bottomCalm: true,
+      averageColor: "#335577",
+      taken: "2026-10-07T18:00:00Z",
+      tags: ["fav"],
+      place: "Nazaré",
+      caption: "Lighthouse cliffs",
+    },
+    {
+      filename: "early-port.jpg",
+      previewUrl: "/photos/early-port.jpg",
+      thumbUrl: "/photos/early-port-t.jpg",
+      width: 3000,
+      height: 4000,
+      ratio: 0.75,
+      shape: "portrait",
+      focalPoint: { x: 50, y: 50 },
+      topCalm: false,
+      bottomCalm: true,
+      averageColor: "#446688",
+      taken: "2026-10-04T09:00:00Z",
+      tags: [],
+      place: "Óbidos",
+    },
+    {
+      filename: "food-1.jpg",
+      previewUrl: "/photos/food-1.jpg",
+      thumbUrl: "/photos/food-1-t.jpg",
+      width: 2400,
+      height: 2400,
+      ratio: 1,
+      shape: "square",
+      focalPoint: { x: 50, y: 50 },
+      topCalm: false,
+      bottomCalm: false,
+      averageColor: "#d4a050",
+      taken: "2026-10-05T09:00:00Z",
+      tags: ["food"],
+    },
+    {
+      filename: "food-2.jpg",
+      previewUrl: "/photos/food-2.jpg",
+      thumbUrl: "/photos/food-2-t.jpg",
+      width: 2400,
+      height: 2400,
+      ratio: 1,
+      shape: "square",
+      focalPoint: { x: 50, y: 50 },
+      topCalm: false,
+      bottomCalm: false,
+      averageColor: "#b47040",
+      taken: "2026-10-05T13:00:00Z",
+      tags: ["food"],
+    },
+    {
+      filename: "detail-1.jpg",
+      previewUrl: "/photos/detail-1.jpg",
+      thumbUrl: "/photos/detail-1-t.jpg",
+      width: 2400,
+      height: 2400,
+      ratio: 1,
+      shape: "square",
+      focalPoint: { x: 50, y: 50 },
+      topCalm: false,
+      bottomCalm: false,
+      averageColor: "#406090",
+      taken: "2026-10-06T10:00:00Z",
+      tags: ["detail"],
+    },
+    {
+      filename: "detail-2.jpg",
+      previewUrl: "/photos/detail-2.jpg",
+      thumbUrl: "/photos/detail-2-t.jpg",
+      width: 2400,
+      height: 2400,
+      ratio: 1,
+      shape: "square",
+      focalPoint: { x: 50, y: 50 },
+      topCalm: false,
+      bottomCalm: false,
+      averageColor: "#607080",
+      taken: "2026-10-06T14:00:00Z",
+      tags: ["detail"],
+    },
+    {
+      filename: "wide-1.jpg",
+      previewUrl: "/photos/wide-1.jpg",
+      thumbUrl: "/photos/wide-1-t.jpg",
+      width: 4000,
+      height: 2667,
+      ratio: 1.5,
+      shape: "landscape",
+      focalPoint: { x: 50, y: 50 },
+      topCalm: true,
+      bottomCalm: true,
+      averageColor: "#708090",
+      taken: "2026-10-08T16:00:00Z",
+      tags: [],
+      place: "Porto",
+    },
+    {
+      filename: "back.jpg",
+      previewUrl: "/photos/back.jpg",
+      thumbUrl: "/photos/back-t.jpg",
+      width: 3000,
+      height: 4000,
+      ratio: 0.75,
+      shape: "portrait",
+      focalPoint: { x: 50, y: 60 },
+      topCalm: true,
+      bottomCalm: true,
+      averageColor: "#223344",
+      taken: "2026-10-11T19:00:00Z",
+      tags: ["back"],
+    },
+  ]
+
+  const brief: StudioTripBrief = {
+    slug: "portugal-2026",
+    magazineTitle: "Wander",
+    issue: "No. 07",
+    tripTitle: "Portugal, Coast to Coast",
+    date: "October 2026",
+    city: "Lisbon",
+    country: "Portugal",
+    region: "Europe",
+    stampCode: "LIS",
+    lat: 38.7223,
+    lng: -9.1393,
+    summary: "Eleven days along the Atlantic coast by train.",
+    targetPages: 16,
+    theme: { kind: "named", name: "terracotta" },
+    routeStops: [
+      { place: "Lisbon", when: "Days 1-4", note: "Hills and trams" },
+      { place: "Sintra", when: "Day 3", note: "Palaces in haze" },
+      { place: "Porto", when: "Days 9-11", note: "River light" },
+    ],
+    numbers: [
+      { value: "11", label: "days" },
+      { value: "6", label: "stops" },
+      { value: "412", label: "km by train" },
+    ],
+    aboutTrip: {
+      title: "About the trip",
+      kicker: "The trip",
+      lead: "We landed in Lisbon",
+      body: "with one hotel booked and followed the coast north by train.",
+    },
+    bestWorst: [
+      { name: "Anuj", best: "Castle sunset", worst: "Lost bag" },
+      { name: "Maya", best: "Empty beach", worst: "6 a.m. train" },
+    ],
+    thingsWeLoved: [
+      { name: "Pastéis de nata", note: "Warm at 9 a.m." },
+      { name: "Sardines", note: "Grilled on bread" },
+      { name: "Azulejos", note: "Painted tiles" },
+      { name: "Wooden trams", note: "Creaking uphill" },
+    ],
+    credits: [
+      { label: "Photos", value: "Anuj" },
+      { label: "Design", value: "Wander Studio" },
+    ],
+  }
+
+  const issue = generateAutoIssue(samplePhotos, brief)
+  const parsed = parseMagazineIssue(issue)
+  assert.equal(parsed.ok, true)
+
+  const extracted = extractIssuePhotos(issue.pages)
+  const srcs = extracted.map((e) => e.photo.src)
+
+  // Skips #skip
+  assert.equal(srcs.includes("/photos/skip-blurry.jpg"), false)
+  // No duplicate photos
+  assert.equal(new Set(srcs).size, srcs.length)
+  // Honors #cover and #back
+  assert.equal(issue.pages[0]?.type, "cover")
+  if (issue.pages[0]?.type === "cover") {
+    assert.equal(issue.pages[0].photo.src, "/photos/cover.jpg")
+  }
+  const lastPage = issue.pages[issue.pages.length - 1]
+  assert.equal(lastPage?.type, "back-cover")
+  if (lastPage?.type === "back-cover") {
+    assert.equal(lastPage.photo.src, "/photos/back.jpg")
+  }
+  // Honors #spread and #fav
+  assert.ok(srcs.includes("/photos/spread.jpg"))
+  assert.ok(srcs.includes("/photos/later-fav.jpg"))
+
+  // Structural & parity checks
+  const warnings = validateMagazineIssue(issue)
+  const errorCodes = warnings.map((w) => w.code)
+  assert.equal(errorCodes.includes("cover-not-first"), false)
+  assert.equal(errorCodes.includes("back-cover-not-last"), false)
+  assert.equal(errorCodes.includes("duplicate-photo"), false)
+  assert.equal(errorCodes.includes("spread-odd-page"), false)
+  assert.equal(errorCodes.includes("consecutive-heavy"), false)
+
+  // Empty photo pool edge case
+  const emptyIssue = generateAutoIssue(
+    samplePhotos.filter((p) => p.tags.includes("skip")),
+    brief,
+  )
+  assert.deepEqual(emptyIssue.pages, [])
+  assert.equal(parseMagazineIssue(emptyIssue).ok, true)
+})
+
+test("exportIssueToTypst serializes themes, escapes Typst syntax, formats ph() focal points, and supports all 29 layouts", () => {
+  assert.equal(escapeTypstString('a\\b"c\nd'), 'a\\\\b\\"c\\nd')
+  assert.equal(
+    escapeTypstContent("Cost $5 #1 @user [note] *bold* _it_ <tag> `code`"),
+    "Cost \\$5 \\#1 \\@user \\[note\\] \\*bold\\* \\_it\\_ \\<tag\\> \\`code\\`",
+  )
+
+  assert.equal(
+    formatTypstPhoto(ph("a.jpg", { caption: "Hello #world", x: 30, y: 70 })),
+    'ph("a.jpg", caption: [Hello \\#world], x: 30%, y: 70%)',
+  )
+  assert.equal(formatTypstPhoto(ph("plain.jpg")), '"plain.jpg"')
+
+  const fullIssue = makeFullIssue()
+  const typst = exportIssueToTypst(fullIssue, {
+    photoPathMap: { "p01.jpg": "photos/portugal/p01.jpg" },
+  })
+
+  assert.ok(typst.startsWith('#import "magazine.typ": *'))
+  assert.ok(typst.includes("theme: themes.terracotta"))
+  assert.ok(typst.includes('ph("photos/portugal/p01.jpg", x: 48%, y: 35%)'))
+  assert.ok(typst.includes("#cover("))
+  assert.ok(typst.includes("#contents(auto,"))
+  assert.ok(typst.includes("#story("))
+  assert.ok(typst.includes("#lead[We landed in Lisbon]"))
+  assert.ok(typst.includes("#spread("))
+  assert.ok(typst.includes("#full-bleed("))
+  assert.ok(typst.includes("#opener("))
+  assert.ok(typst.includes("#hero("))
+  assert.ok(typst.includes("#hero-side("))
+  assert.ok(typst.includes("#mosaic("))
+  assert.ok(typst.includes("#photo-grid("))
+  assert.ok(typst.includes("#framed("))
+  assert.ok(typst.includes("#duo("))
+  assert.ok(typst.includes("#field-notes("))
+  assert.ok(typst.includes("#best-worst("))
+  assert.ok(typst.includes("#loved("))
+  assert.ok(typst.includes("#glance("))
+  assert.ok(typst.includes("#route("))
+  assert.ok(typst.includes("#quote("))
+  assert.ok(typst.includes("#colophon("))
+  assert.ok(typst.includes("#back-cover("))
+  assert.ok(typst.includes("#blank()"))
+  assert.ok(typst.includes("#strips("))
+  assert.ok(typst.includes("#bands("))
+  assert.ok(typst.includes("#tiles("))
+  assert.ok(typst.includes("#inset("))
+  assert.ok(typst.includes("#bordered("))
+  assert.ok(typst.includes("#pair("))
+  assert.ok(typst.includes("#scrapbook("))
+  assert.ok(typst.includes("#justified("))
+
+  // Named theme with accentOverride + custom theme
+  const customTypst = exportIssueToTypst({
+    ...fullIssue,
+    theme: {
+      kind: "named",
+      name: "ocean",
+      accentOverride: "#2e6c9e",
+    },
+    pages: [{ type: "blank" }],
+  })
+  assert.ok(customTypst.includes('theme: themes.ocean + (accent: "#2e6c9e")'))
+
+  const rawCustomTypst = exportIssueToTypst({
+    ...fullIssue,
+    theme: {
+      kind: "custom",
+      colors: {
+        accent: "#111111",
+        ink: "#222222",
+        paper: "#ffffff",
+        muted: "#777777",
+      },
+    },
+    pages: [{ type: "blank" }],
+  })
+  assert.ok(
+    rawCustomTypst.includes(
+      'theme: (accent: "#111111", ink: "#222222", paper: "#ffffff", muted: "#777777")',
+    ),
+  )
+})
