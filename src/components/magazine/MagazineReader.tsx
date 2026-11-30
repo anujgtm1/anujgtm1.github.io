@@ -616,9 +616,8 @@ export default function MagazineReader(props: MagazineReaderProps) {
             </Show>
           }
         >
-          <Show when={currentSpread()}>
-            {(spread) => {
-              const s = spread()
+          <Show when={currentSpread()} keyed>
+            {(s) => {
               if (s.kind === "cover-solo") {
                 return (
                   <div class="mag-spread-stage--solo">
