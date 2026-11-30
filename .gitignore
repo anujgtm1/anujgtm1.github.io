@@ -19,3 +19,7 @@ pnpm-debug.log*
 
 # macOS-specific files
 .DS_Store
+
+# magazine studio local caches & print exports
+print-output/
+.studio-cache/

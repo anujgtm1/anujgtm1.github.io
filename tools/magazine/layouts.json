@@ -1,0 +1,870 @@
+{
+ "about": "Machine-readable guide to the layouts in magazine.typ. weight: heavy = edge-to-edge or dark, light = lots of white space. Face heavy pages with light ones. shapes match photos.json 'shape'. min_print matches photos.json 'prints_up_to' (small < half-page < full-page < spread).",
+ "layouts": [
+  {
+   "name": "cover",
+   "pages": 1,
+   "weight": "heavy",
+   "text": "title + tagline + 0-3 cover lines",
+   "photos": [
+    {
+     "role": "main",
+     "count": 1,
+     "shapes": [
+      "portrait",
+      "tall"
+     ],
+     "min_print": "full-page"
+    }
+   ],
+   "best_for": "Page 1 only.",
+   "pairs_well_with": [],
+   "max_per_issue": 1,
+   "notes": "Needs text_on_top.top_calm for the masthead. Choose a #cover or #fav photo.",
+   "example": "cover(ph(\"photos/a.jpg\", x: 50%, y: 40%), tagline: [..], lines: (([Big], [small]),))"
+  },
+  {
+   "name": "contents",
+   "pages": 1,
+   "weight": "light",
+   "text": "heading, intro sentence, auto list",
+   "photos": [
+    {
+     "role": "band",
+     "count": 1,
+     "shapes": [
+      "landscape",
+      "panorama"
+     ],
+     "min_print": "half-page"
+    }
+   ],
+   "best_for": "Page 2 or 3, issues of 16+ pages.",
+   "pairs_well_with": [
+    "story",
+    "route",
+    "glance"
+   ],
+   "max_per_issue": 1,
+   "notes": "Use contents(auto, ...).",
+   "example": "contents(auto, photo: \"photos/a.jpg\", intro: [..])"
+  },
+  {
+   "name": "story",
+   "pages": 1,
+   "weight": "light",
+   "text": "article: title, standfirst, 30-200 words",
+   "photos": [
+    {
+     "role": "top",
+     "count": 1,
+     "shapes": [
+      "landscape",
+      "panorama"
+     ],
+     "min_print": "half-page"
+    }
+   ],
+   "best_for": "Article 1 (about the trip). Near the front.",
+   "pairs_well_with": [
+    "contents",
+    "inset",
+    "full-bleed",
+    "opener"
+   ],
+   "max_per_issue": 2,
+   "notes": "Under 60 words: photo-size: 60%. Use the owner's text verbatim.",
+   "example": "story([Title], kicker: [The trip], photo: \"photos/a.jpg\")[Body]"
+  },
+  {
+   "name": "spread",
+   "pages": 2,
+   "weight": "heavy",
+   "text": "optional title + caption on the left page",
+   "photos": [
+    {
+     "role": "main",
+     "count": 1,
+     "shapes": [
+      "landscape",
+      "panorama"
+     ],
+     "min_print": "spread"
+    }
+   ],
+   "best_for": "The single best wide photo, a #spread or #fav. Early in the issue, or as a chapter's climax.",
+   "pairs_well_with": [],
+   "max_per_issue": 2,
+   "notes": "Must start on an even page. focal_point.x should be < 40 or > 60, so the subject isn't in the fold.",
+   "example": "spread(ph(\"photos/a.jpg\", caption: [..]), title: [Place])"
+  },
+  {
+   "name": "full-bleed",
+   "pages": 1,
+   "weight": "heavy",
+   "text": "optional caption/title on the photo",
+   "photos": [
+    {
+     "role": "main",
+     "count": 1,
+     "shapes": [
+      "portrait",
+      "tall",
+      "square"
+     ],
+     "min_print": "full-page"
+    }
+   ],
+   "best_for": "A #fav portrait, or a chapter mood.",
+   "pairs_well_with": [
+    "framed",
+    "pair",
+    "bordered",
+    "story",
+    "duo",
+    "justified"
+   ],
+   "max_per_issue": 3,
+   "notes": "With text, needs bottom_calm (or top_calm with caption-at: top + ...).",
+   "example": "full-bleed(ph(\"photos/a.jpg\", caption: [..]))"
+  },
+  {
+   "name": "opener",
+   "pages": 1,
+   "weight": "heavy",
+   "text": "big number, title, subtitle",
+   "photos": [
+    {
+     "role": "main",
+     "count": 1,
+     "shapes": [
+      "portrait",
+      "tall"
+     ],
+     "min_print": "full-page"
+    }
+   ],
+   "best_for": "Starting a new place or chapter. Odd (right-hand) page preferred.",
+   "pairs_well_with": [
+    "route",
+    "story",
+    "framed",
+    "pair",
+    "hero-side"
+   ],
+   "max_per_issue": 4,
+   "notes": "Needs bottom_calm or a dark bottom.",
+   "example": "opener(\"photos/a.jpg\", [Porto], number: \"03\", sub: [..])"
+  },
+  {
+   "name": "hero",
+   "pages": 1,
+   "weight": "medium",
+   "text": "optional title + 1-3 sentences; captions",
+   "photos": [
+    {
+     "role": "main",
+     "count": 1,
+     "shapes": [
+      "landscape",
+      "panorama"
+     ],
+     "min_print": "full-page"
+    },
+    {
+     "role": "small",
+     "count": [
+      2,
+      3
+     ],
+     "shapes": [
+      "square",
+      "portrait",
+      "landscape"
+     ],
+     "min_print": "small"
+    }
+   ],
+   "best_for": "One big scene plus details from the same place.",
+   "pairs_well_with": [
+    "hero-side",
+    "mosaic",
+    "duo",
+    "framed"
+   ],
+   "max_per_issue": 3,
+   "notes": "hero-at: bottom varies it. With title/body, use 2 small photos.",
+   "example": "hero(\"photos/a.jpg\", photos: (\"photos/b.jpg\", \"photos/c.jpg\"), title: [..], body: [..])"
+  },
+  {
+   "name": "hero-side",
+   "pages": 1,
+   "weight": "medium",
+   "text": "optional title + body; captions",
+   "photos": [
+    {
+     "role": "main",
+     "count": 1,
+     "shapes": [
+      "portrait",
+      "tall"
+     ],
+     "min_print": "full-page"
+    },
+    {
+     "role": "small",
+     "count": [
+      2,
+      3
+     ],
+     "shapes": [
+      "landscape",
+      "square"
+     ],
+     "min_print": "small"
+    }
+   ],
+   "best_for": "A tall scene plus details. Two facing hero-sides mirror nicely.",
+   "pairs_well_with": [
+    "hero-side",
+    "duo",
+    "hero",
+    "mosaic"
+   ],
+   "max_per_issue": 3,
+   "notes": "The tall photo always bleeds off the outer edge.",
+   "example": "hero-side(\"photos/a.jpg\", photos: (\"photos/b.jpg\", \"photos/c.jpg\"))"
+  },
+  {
+   "name": "mosaic",
+   "pages": 1,
+   "weight": "medium",
+   "text": "none (optional numbered captions)",
+   "photos": [
+    {
+     "role": "big",
+     "count": 1,
+     "shapes": [
+      "landscape",
+      "square"
+     ],
+     "min_print": "half-page"
+    },
+    {
+     "role": "small",
+     "count": 2,
+     "shapes": [
+      "square",
+      "landscape"
+     ],
+     "min_print": "small"
+    },
+    {
+     "role": "bottom-left",
+     "count": 1,
+     "shapes": [
+      "portrait",
+      "square"
+     ],
+     "min_print": "small"
+    },
+    {
+     "role": "bottom-right",
+     "count": 1,
+     "shapes": [
+      "landscape"
+     ],
+     "min_print": "small"
+    }
+   ],
+   "best_for": "5 photos from one place or theme.",
+   "pairs_well_with": [
+    "framed",
+    "duo",
+    "story",
+    "pair",
+    "bordered"
+   ],
+   "max_per_issue": 2,
+   "notes": "Mirror it with flip: true on the facing page.",
+   "example": "mosaic((\"photos/1.jpg\", \"photos/2.jpg\", \"photos/3.jpg\", \"photos/4.jpg\", \"photos/5.jpg\"))"
+  },
+  {
+   "name": "photo-grid",
+   "pages": 1,
+   "weight": "medium",
+   "text": "optional title; numbered captions",
+   "photos": [
+    {
+     "role": "cell",
+     "count": [
+      4,
+      6,
+      9
+     ],
+     "shapes": [
+      "square"
+     ],
+     "min_print": "small"
+    }
+   ],
+   "best_for": "A contact-sheet pause: food, details, odds and ends.",
+   "pairs_well_with": [
+    "field-notes",
+    "story",
+    "framed"
+   ],
+   "max_per_issue": 1,
+   "notes": "Even grids are a pause, not the norm.",
+   "example": "photo-grid((...), cols: 2, title: [..])"
+  },
+  {
+   "name": "framed",
+   "pages": 1,
+   "weight": "light",
+   "text": "optional caption, kicker",
+   "photos": [
+    {
+     "role": "main",
+     "count": 1,
+     "shapes": [
+      "any"
+     ],
+     "min_print": "half-page"
+    }
+   ],
+   "best_for": "A quiet single photo. A breather after heavy pages.",
+   "pairs_well_with": [
+    "full-bleed",
+    "opener",
+    "mosaic",
+    "hero",
+    "strips",
+    "bands"
+   ],
+   "max_per_issue": 2,
+   "notes": "Keeps the photo's own shape.",
+   "example": "framed(ph(\"photos/a.jpg\", caption: [..]))"
+  },
+  {
+   "name": "duo",
+   "pages": 1,
+   "weight": "light",
+   "text": "optional title + body; captions",
+   "photos": [
+    {
+     "role": "first",
+     "count": 1,
+     "shapes": [
+      "portrait",
+      "square"
+     ],
+     "min_print": "half-page"
+    },
+    {
+     "role": "second",
+     "count": 1,
+     "shapes": [
+      "landscape"
+     ],
+     "min_print": "half-page"
+    }
+   ],
+   "best_for": "Two related photos with a short heading, such as a day trip.",
+   "pairs_well_with": [
+    "hero-side",
+    "full-bleed",
+    "opener",
+    "mosaic"
+   ],
+   "max_per_issue": 2,
+   "notes": "flip: true mirrors it.",
+   "example": "duo(\"photos/a.jpg\", \"photos/b.jpg\", title: [..], body: [..])"
+  },
+  {
+   "name": "field-notes",
+   "pages": 1,
+   "weight": "light",
+   "text": "title, intro, 2-4 short notes",
+   "photos": [
+    {
+     "role": "item",
+     "count": [
+      2,
+      3,
+      4
+     ],
+     "shapes": [
+      "landscape",
+      "square"
+     ],
+     "min_print": "small"
+    }
+   ],
+   "best_for": "The caption-heavy page: small stories behind photos.",
+   "pairs_well_with": [
+    "photo-grid",
+    "full-bleed",
+    "tiles"
+   ],
+   "max_per_issue": 1,
+   "notes": "",
+   "example": "field-notes(((photo: \"photos/a.jpg\", title: [..], text: [..]),), title: [..])"
+  },
+  {
+   "name": "best-worst",
+   "pages": 1,
+   "weight": "light",
+   "text": "article 2: each person's best and worst",
+   "photos": [
+    {
+     "role": "band",
+     "count": [
+      0,
+      1
+     ],
+     "shapes": [
+      "landscape",
+      "panorama"
+     ],
+     "min_print": "half-page"
+    },
+    {
+     "role": "portrait",
+     "count": [
+      0,
+      2
+     ],
+     "shapes": [
+      "square",
+      "portrait"
+     ],
+     "min_print": "small"
+    }
+   ],
+   "best_for": "Article 2. Near the end, facing loved.",
+   "pairs_well_with": [
+    "loved"
+   ],
+   "max_per_issue": 1,
+   "notes": "Portraits are optional (#us photos). Without them, use the band photo.",
+   "example": "best-worst(((name: [..], best: [..], worst: [..]), (name: [..], best: [..], worst: [..])), photo: \"photos/a.jpg\")"
+  },
+  {
+   "name": "loved",
+   "pages": 1,
+   "weight": "light",
+   "text": "article 3: 4 or 6 items with a name + one line",
+   "photos": [
+    {
+     "role": "item",
+     "count": [
+      4,
+      6
+     ],
+     "shapes": [
+      "square",
+      "any"
+     ],
+     "min_print": "small"
+    }
+   ],
+   "best_for": "Article 3. Food, places and objects.",
+   "pairs_well_with": [
+    "best-worst"
+   ],
+   "max_per_issue": 1,
+   "notes": "",
+   "example": "loved(((photo: \"photos/a.jpg\", name: [..], note: [..]),))"
+  },
+  {
+   "name": "glance",
+   "pages": 1,
+   "weight": "light",
+   "text": "trip numbers, route line",
+   "photos": [
+    {
+     "role": "band",
+     "count": [
+      0,
+      1
+     ],
+     "shapes": [
+      "landscape",
+      "panorama"
+     ],
+     "min_print": "half-page"
+    }
+   ],
+   "best_for": "Trip facts near the front.",
+   "pairs_well_with": [
+    "inset",
+    "full-bleed",
+    "story"
+   ],
+   "max_per_issue": 1,
+   "notes": "Use 3, 4 or 6 facts.",
+   "example": "glance(((\"10\", [days]), (\"3\", [cities])), route: [A → B])"
+  },
+  {
+   "name": "route",
+   "pages": 1,
+   "weight": "light",
+   "text": "stops with dates and notes",
+   "photos": [
+    {
+     "role": "map",
+     "count": [
+      0,
+      1
+     ],
+     "shapes": [
+      "landscape",
+      "panorama"
+     ],
+     "min_print": "half-page"
+    }
+   ],
+   "best_for": "The itinerary. A map screenshot works as the photo.",
+   "pairs_well_with": [
+    "opener",
+    "full-bleed",
+    "contents"
+   ],
+   "max_per_issue": 1,
+   "notes": "Up to 5 stops draws a line across the page, more draws a list down it.",
+   "example": "route(((place: [Lisbon], when: [Days 1-4], note: [..]),), map: \"photos/map.png\")"
+  },
+  {
+   "name": "quote",
+   "pages": 1,
+   "weight": "heavy",
+   "text": "one sentence + attribution",
+   "photos": [
+    {
+     "role": "background",
+     "count": [
+      0,
+      1
+     ],
+     "shapes": [
+      "any"
+     ],
+     "min_print": "half-page"
+    }
+   ],
+   "best_for": "A memorable line. Use 0-1 per issue.",
+   "pairs_well_with": [
+    "full-bleed",
+    "bordered",
+    "framed",
+    "story"
+   ],
+   "max_per_issue": 1,
+   "notes": "With no photo, it uses the accent colour as the background.",
+   "example": "quote([..], by: [..], photo: \"photos/a.jpg\")"
+  },
+  {
+   "name": "colophon",
+   "pages": 1,
+   "weight": "light",
+   "text": "credits",
+   "photos": [
+    {
+     "role": "small",
+     "count": [
+      0,
+      1
+     ],
+     "shapes": [
+      "any"
+     ],
+     "min_print": "small"
+    }
+   ],
+   "best_for": "The page before the back cover, issues of 16+ pages.",
+   "pairs_well_with": [
+    "back-cover"
+   ],
+   "max_per_issue": 1,
+   "notes": "",
+   "example": "colophon(credits: (([Photos], [..]),))"
+  },
+  {
+   "name": "back-cover",
+   "pages": 1,
+   "weight": "heavy",
+   "text": "optional one-line sign-off",
+   "photos": [
+    {
+     "role": "main",
+     "count": 1,
+     "shapes": [
+      "portrait",
+      "tall"
+     ],
+     "min_print": "full-page"
+    }
+   ],
+   "best_for": "Last page only.",
+   "pairs_well_with": [],
+   "max_per_issue": 1,
+   "notes": "A #back photo, or a calm closing photo.",
+   "example": "back-cover(\"photos/a.jpg\", body: [..])"
+  },
+  {
+   "name": "blank",
+   "pages": 1,
+   "weight": "light",
+   "text": "none",
+   "photos": [],
+   "best_for": "Only to fix spread parity or page count.",
+   "pairs_well_with": [],
+   "max_per_issue": 1,
+   "notes": "",
+   "example": "blank()"
+  },
+  {
+   "name": "strips",
+   "pages": 1,
+   "weight": "heavy",
+   "text": "none",
+   "photos": [
+    {
+     "role": "strip",
+     "count": [
+      2,
+      3,
+      4
+     ],
+     "shapes": [
+      "portrait",
+      "tall"
+     ],
+     "min_print": "half-page"
+    }
+   ],
+   "best_for": "Vertical rhythm: trees, buildings, people.",
+   "pairs_well_with": [
+    "framed",
+    "pair",
+    "justified",
+    "story",
+    "bordered"
+   ],
+   "max_per_issue": 2,
+   "notes": "",
+   "example": "strips((\"photos/a.jpg\", \"photos/b.jpg\", \"photos/c.jpg\"))"
+  },
+  {
+   "name": "bands",
+   "pages": 1,
+   "weight": "heavy",
+   "text": "none",
+   "photos": [
+    {
+     "role": "band",
+     "count": [
+      2,
+      3
+     ],
+     "shapes": [
+      "landscape",
+      "panorama"
+     ],
+     "min_print": "half-page"
+    }
+   ],
+   "best_for": "Horizons and landscapes. Before and after, or near and far.",
+   "pairs_well_with": [
+    "framed",
+    "pair",
+    "scrapbook",
+    "duo"
+   ],
+   "max_per_issue": 2,
+   "notes": "sizes: (3, 2) makes the top band bigger.",
+   "example": "bands((\"photos/a.jpg\", \"photos/b.jpg\"), sizes: (3, 2))"
+  },
+  {
+   "name": "tiles",
+   "pages": 1,
+   "weight": "heavy",
+   "text": "none",
+   "photos": [
+    {
+     "role": "tile",
+     "count": [
+      4,
+      6,
+      9
+     ],
+     "shapes": [
+      "square",
+      "any"
+     ],
+     "min_print": "small"
+    }
+   ],
+   "best_for": "A dense, energetic set: markets, food, details.",
+   "pairs_well_with": [
+    "framed",
+    "story",
+    "bordered",
+    "pair"
+   ],
+   "max_per_issue": 1,
+   "notes": "Edge to edge. Never place it facing another heavy page.",
+   "example": "tiles((...), cols: 2)"
+  },
+  {
+   "name": "inset",
+   "pages": 1,
+   "weight": "heavy",
+   "text": "none",
+   "photos": [
+    {
+     "role": "main",
+     "count": 1,
+     "shapes": [
+      "portrait",
+      "tall"
+     ],
+     "min_print": "full-page"
+    },
+    {
+     "role": "inset",
+     "count": 1,
+     "shapes": [
+      "landscape",
+      "square"
+     ],
+     "min_print": "small"
+    }
+   ],
+   "best_for": "A scene plus a close-up or a photo of the two of you in it.",
+   "pairs_well_with": [
+    "glance",
+    "story",
+    "framed",
+    "pair",
+    "duo"
+   ],
+   "max_per_issue": 2,
+   "notes": "at: top + left, etc.",
+   "example": "inset(\"photos/a.jpg\", \"photos/b.jpg\", at: bottom + right)"
+  },
+  {
+   "name": "bordered",
+   "pages": 1,
+   "weight": "medium",
+   "text": "none",
+   "photos": [
+    {
+     "role": "main",
+     "count": 1,
+     "shapes": [
+      "portrait",
+      "tall",
+      "square"
+     ],
+     "min_print": "full-page"
+    }
+   ],
+   "best_for": "A gallery-print feel for a single strong photo. dark: true for night photos.",
+   "pairs_well_with": [
+    "tiles",
+    "strips",
+    "bands",
+    "mosaic",
+    "hero"
+   ],
+   "max_per_issue": 2,
+   "notes": "",
+   "example": "bordered(\"photos/a.jpg\", dark: false)"
+  },
+  {
+   "name": "pair",
+   "pages": 1,
+   "weight": "light",
+   "text": "none",
+   "photos": [
+    {
+     "role": "photo",
+     "count": 2,
+     "shapes": [
+      "any"
+     ],
+     "min_print": "half-page"
+    }
+   ],
+   "best_for": "Two photos in conversation: same subject, different moment.",
+   "pairs_well_with": [
+    "full-bleed",
+    "strips",
+    "bands",
+    "inset",
+    "opener"
+   ],
+   "max_per_issue": 2,
+   "notes": "Uncropped. stagger: true for a looser feel.",
+   "example": "pair(\"photos/a.jpg\", \"photos/b.jpg\", stagger: true)"
+  },
+  {
+   "name": "scrapbook",
+   "pages": 1,
+   "weight": "light",
+   "text": "none",
+   "photos": [
+    {
+     "role": "print",
+     "count": [
+      3,
+      4,
+      5
+     ],
+     "shapes": [
+      "any"
+     ],
+     "min_print": "half-page"
+    }
+   ],
+   "best_for": "Casual snaps, people, a fun day.",
+   "pairs_well_with": [
+    "tiles",
+    "bands",
+    "full-bleed",
+    "loved"
+   ],
+   "max_per_issue": 1,
+   "notes": "",
+   "example": "scrapbook((\"photos/a.jpg\", \"photos/b.jpg\", \"photos/c.jpg\", \"photos/d.jpg\"))"
+  },
+  {
+   "name": "justified",
+   "pages": 1,
+   "weight": "light",
+   "text": "none",
+   "photos": [
+    {
+     "role": "photo",
+     "count": "4-9",
+     "shapes": [
+      "mixed"
+     ],
+     "min_print": "small"
+    }
+   ],
+   "best_for": "Many photos of mixed shapes from one place, nothing cropped.",
+   "pairs_well_with": [
+    "full-bleed",
+    "strips",
+    "inset",
+    "opener"
+   ],
+   "max_per_issue": 2,
+   "notes": "rows: (2, 3, 2) sets how many per row.",
+   "example": "justified((\"photos/a.jpg\", ...))"
+  }
+ ]
+}
