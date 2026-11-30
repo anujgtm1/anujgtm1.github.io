@@ -49,3 +49,20 @@ export {
   formatTypstPhoto,
 } from "./typstExporter.ts"
 export type { TypstExportOptions } from "./typstExporter.ts"
+export {
+  ALL_PHOTO_TAGS,
+  classifyPhotoShape,
+  createDefaultBrief,
+  formatTravelMarkdown,
+  isPhotoTag,
+  isSafeChildFilename,
+  isTravelRegion,
+  isValidSlug,
+  parseNotesTxt,
+  parseStudioProjectState,
+  parseTripMd,
+  sanitizeSlug,
+  suggestThemeFromColors,
+  TRAVEL_REGIONS,
+} from "./studio.ts"
+export type { ParsedNoteEntry } from "./studio.ts"
