@@ -28,6 +28,12 @@ import {
   validateMagazineIssue,
 } from "../../src/lib/magazine/index.ts"
 
+import {
+  getAllMagazineIssues,
+  getMagazineIssueBySlug,
+  indexMagazineIssues,
+} from "../../src/lib/magazine/loader.ts"
+
 function ph(
   src: string,
   opts?: {
@@ -942,4 +948,39 @@ test("exportIssueToTypst serializes themes, escapes Typst syntax, formats ph() f
       'theme: (accent: "#111111", ink: "#222222", paper: "#ffffff", muted: "#777777")',
     ),
   )
+})
+
+test("loader indexes valid magazine JSON modules and rejects malformed entries safely", () => {
+  const validIssue = makeFullIssue()
+  const emptyResult = indexMagazineIssues({})
+  assert.equal(emptyResult.size, 0)
+  assert.equal(getAllMagazineIssues().length, 0)
+  assert.equal(getMagazineIssueBySlug("missing-slug"), null)
+  assert.equal(getMagazineIssueBySlug("   "), null)
+
+  const originalWarn = console.warn
+  const warnings: string[] = []
+  console.warn = (...args: unknown[]) => {
+    warnings.push(args.map(String).join(" "))
+  }
+  try {
+    const indexed = indexMagazineIssues({
+      "../../data/magazines/portugal.json": { default: validIssue },
+      "../../data/magazines/direct.json": {
+        ...validIssue,
+        slug: "lisbon-direct",
+      },
+      "../../data/magazines/broken.json": {
+        default: { schemaVersion: 99, slug: "" },
+      },
+    })
+
+    assert.equal(indexed.size, 2)
+    assert.equal(indexed.get(validIssue.slug)?.tripTitle, validIssue.tripTitle)
+    assert.equal(indexed.get("lisbon-direct")?.slug, "lisbon-direct")
+    assert.equal(warnings.length, 1)
+    assert.ok(warnings[0]?.includes("broken.json"))
+  } finally {
+    console.warn = originalWarn
+  }
 })

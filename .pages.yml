@@ -193,6 +193,10 @@ content:
         label: Cover Image Alt Text (optional)
         type: string
         required: false
+      - name: magazineIssue
+        label: Magazine Issue Slug (optional)
+        type: string
+        required: false
       - name: draft
         label: Draft
         type: boolean

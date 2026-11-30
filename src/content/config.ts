@@ -77,6 +77,7 @@ const travel = defineCollection({
     highlights: z.array(z.string()),
     coverImage: z.string().optional(),
     coverImageAlt: z.string().optional(),
+    magazineIssue: z.string().optional(),
     draft: z.boolean().optional(),
   }),
 })

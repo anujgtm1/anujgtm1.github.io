@@ -5,6 +5,9 @@ import TopLayout from "@layouts/TopLayout.astro"
 import BottomLayout from "@layouts/BottomLayout.astro"
 import ArticleTopLayout from "@layouts/ArticleTopLayout.astro"
 import ArticleBottomLayout from "@layouts/ArticleBottomLayout.astro"
+import Container from "@components/Container.astro"
+import { MagazineReader } from "@components/magazine"
+import { getMagazineIssueBySlug } from "@lib/magazine/loader"
 
 export async function getStaticPaths() {
   const trips = (await getCollection("travel")).filter((trip) => !trip.data.draft)
@@ -16,18 +19,36 @@ export async function getStaticPaths() {
 
 type Props = CollectionEntry<"travel">
 const trip = Astro.props
-const { city, country, title, summary } = trip.data
+const { city, country, title, summary, magazineIssue: issueSlug } = trip.data
+const magazineIssue = issueSlug ? getMagazineIssueBySlug(issueSlug) : null
 ---
 
 <PageLayout
   title={`${city}, ${country} — ${title}`}
   description={summary}
-  showReadingProgress={true}
+  showReadingProgress={magazineIssue === null}
 >
-  <TopLayout size="md">
-    <ArticleTopLayout entry={trip} />
-  </TopLayout>
-  <BottomLayout size="md">
-    <ArticleBottomLayout entry={trip} />
-  </BottomLayout>
+  {
+    magazineIssue ? (
+      <section class="py-6 sm:py-10">
+        <Container size="xl">
+          <MagazineReader
+            client:load
+            issue={magazineIssue}
+            backHref="/travel"
+            backLabel="Back to travel atlas"
+          />
+        </Container>
+      </section>
+    ) : (
+      <>
+        <TopLayout size="md">
+          <ArticleTopLayout entry={trip} />
+        </TopLayout>
+        <BottomLayout size="md">
+          <ArticleBottomLayout entry={trip} />
+        </BottomLayout>
+      </>
+    )
+  }
 </PageLayout>
