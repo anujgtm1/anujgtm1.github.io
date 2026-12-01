@@ -19,7 +19,7 @@ import {
 } from "@lib/passport"
 import ParkEmblem from "./ParkEmblem"
 
-const FLIP_SAFETY_TIMEOUT_MS = 640
+const FLIP_SAFETY_TIMEOUT_MS = 860
 const AUTO_FLIP_DELAY_MS = 240
 
 type FlipAnimationState = {
@@ -294,6 +294,11 @@ function StampsPageContent(props: {
       aria-hidden={props.inert ? "true" : undefined}
       onClick={(e) => props.onPageFlip(props.side, e)}
     >
+      {/* Soft shadow cast onto Page 1 while the front cover is closed, lifting slowly as it opens */}
+      <Show when={props.pageNumber === 1 && props.side === "right"}>
+        <span class="passport-cover-shade" aria-hidden="true" />
+      </Show>
+
       <div class="flex items-center justify-between gap-2 pb-2 border-b border-current/15 font-mono text-[9px] uppercase tracking-[0.16em] opacity-75 shrink-0">
         <span>U.S. NATIONAL PARKS</span>
         <span>{`PAGE ${String(props.pageNumber).padStart(2, "0")}`}</span>
@@ -848,13 +853,11 @@ export default function ParkPassportBook() {
               </For>
             </div>
           </Show>
-          <Show when={isBookOpen()}>
-            <div class="passport-stack-right" aria-hidden="true">
-              <For each={Array.from({ length: stackEdges().rightLayers })}>
-                {() => <span class="passport-stack-slice" />}
-              </For>
-            </div>
-          </Show>
+          <div class="passport-stack-right" aria-hidden="true">
+            <For each={Array.from({ length: stackEdges().rightLayers })}>
+              {() => <span class="passport-stack-slice" />}
+            </For>
+          </div>
 
           {/* Real Hinged 3D Front Cover Leaf (Front Cover <-> Inside Front Cover Endpaper) */}
           <div
