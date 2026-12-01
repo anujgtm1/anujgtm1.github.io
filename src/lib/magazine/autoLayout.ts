@@ -11,6 +11,13 @@ import {
   type StudioTripBrief,
 } from "../../types/magazine.ts"
 import { getPageSpan, getPageWeight, LAYOUT_REGISTRY } from "./layouts.ts"
+import { computePageSlots } from "./pagination.ts"
+
+function getTotalPrintPages(pages: readonly MagazinePage[]): number {
+  const slots = computePageSlots(pages)
+  const last = slots[slots.length - 1]
+  return last ? last.endPage : 0
+}
 
 function toMagazinePhoto(entry: StudioPhotoEntry): MagazinePhoto {
   return {
@@ -721,29 +728,145 @@ export function generateAutoIssue(
     })
   }
 
-  if (includeLongIssueStructure && brief.credits && brief.credits.length > 0) {
+  const shouldIncludeScheduledColophon =
+    includeLongIssueStructure &&
+    Boolean(brief.credits && brief.credits.length > 0)
+  const backCoverPage: MagazinePage | undefined = backCoverPhoto
+    ? {
+        type: "back-cover",
+        photo: toMagazinePhoto(backCoverPhoto),
+      }
+    : undefined
+
+  // Print parity: ensure total print pages is a multiple of 4 before back-cover
+  // whenever targetPages is a multiple of 4 or the issue is >= 8 pages.
+  const shouldBalanceMultipleOf4 =
+    (brief.targetPages >= 4 && brief.targetPages % 4 === 0) ||
+    brief.targetPages >= 8
+
+  const countProjectedPages = (includeColophon: boolean): number => {
+    const projected: MagazinePage[] = [...pages]
+    if (includeColophon && brief.credits && brief.credits.length > 0) {
+      projected.push({
+        type: "colophon",
+        credits: brief.credits,
+      })
+    }
+    if (backCoverPage) {
+      projected.push(backCoverPage)
+    }
+    return getTotalPrintPages(projected)
+  }
+
+  let colophonIncluded = shouldIncludeScheduledColophon
+  const initialProjected = countProjectedPages(colophonIncluded)
+  if (
+    (shouldBalanceMultipleOf4 || initialProjected >= 8) &&
+    initialProjected % 4 !== 0
+  ) {
+    let needed = (4 - (initialProjected % 4)) % 4
+    while (needed > 0 && pool.remainingCount > 0) {
+      if (canUseLayout("framed")) {
+        const photo = pool.takeBest(() => true)
+        if (photo) {
+          pushPage({ type: "framed", photo: toMagazinePhoto(photo) })
+          needed -= 1
+          continue
+        }
+      }
+      if (pool.remainingCount >= 2 && canUseLayout("pair")) {
+        const first = pool.takeBest(() => true)
+        const second = pool.takeBest(() => true)
+        if (first && second) {
+          pushPage({
+            type: "pair",
+            first: toMagazinePhoto(first),
+            second: toMagazinePhoto(second),
+            stagger: nextPrintPage % 2 === 1,
+          })
+          needed -= 1
+          continue
+        }
+      }
+      if (
+        needed >= 2 &&
+        getPrevWeight() !== "heavy" &&
+        canUseLayout("full-bleed")
+      ) {
+        const photo = pool.takeBest(
+          (p) => isPortraitShape(p.shape),
+          () => true,
+        )
+        if (photo) {
+          pushPage({
+            type: "full-bleed",
+            photo: toMagazinePhoto(photo),
+            ...(photo.place ? { title: photo.place } : {}),
+          })
+          needed -= 1
+          continue
+        }
+      }
+      if (canUseLayout("bordered")) {
+        const photo = pool.takeBest(() => true)
+        if (photo) {
+          pushPage({ type: "bordered", photo: toMagazinePhoto(photo) })
+          needed -= 1
+          continue
+        }
+      }
+      if (getPrevPage()?.type !== "framed") {
+        const photo = pool.takeBest(() => true)
+        if (photo) {
+          pushPage({ type: "framed", photo: toMagazinePhoto(photo) })
+          needed -= 1
+          continue
+        }
+      }
+      if (getPrevPage()?.type !== "bordered") {
+        const photo = pool.takeBest(() => true)
+        if (photo) {
+          pushPage({ type: "bordered", photo: toMagazinePhoto(photo) })
+          needed -= 1
+          continue
+        }
+      }
+      break
+    }
+
+    if (
+      needed > 0 &&
+      !colophonIncluded &&
+      brief.credits &&
+      brief.credits.length > 0 &&
+      canUseLayout("colophon")
+    ) {
+      colophonIncluded = true
+    }
+  }
+
+  if (colophonIncluded && brief.credits && brief.credits.length > 0) {
     pushPage({
       type: "colophon",
       credits: brief.credits,
     })
   }
 
-  // Print parity: if targetPages is a multiple of 4 and adding back-cover leaves us 1 short of multiple of 4, insert a blank/framed breather.
+  const finalProjected = getTotalPrintPages(
+    backCoverPage ? [...pages, backCoverPage] : pages,
+  )
   if (
-    backCoverPhoto &&
-    brief.targetPages >= 4 &&
-    brief.targetPages % 4 === 0 &&
-    (nextPrintPage + 1) % 4 === 3 &&
-    canUseLayout("blank")
+    (shouldBalanceMultipleOf4 || finalProjected >= 8) &&
+    finalProjected % 4 !== 0
   ) {
-    pushPage({ type: "blank" })
+    const padCount = (4 - (finalProjected % 4)) % 4
+    for (let i = 0; i < padCount; i += 1) {
+      pushPage({ type: "blank" })
+    }
   }
 
-  if (backCoverPhoto) {
-    pushPage({
-      type: "back-cover",
-      photo: toMagazinePhoto(backCoverPhoto),
-    })
+  if (backCoverPage) {
+    pushPage(backCoverPage)
   }
 
   return {
