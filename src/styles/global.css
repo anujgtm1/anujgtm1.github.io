@@ -1239,8 +1239,13 @@ dialog.swiss-lightbox:modal {
   .passport-stack-right {
     position: absolute;
     inset-block: 0.45rem;
-    display: flex;
-    flex-direction: row;
+    display: block;
+    inline-size: calc(var(--stack-layers, 0) * 2px);
+    background-image: repeating-linear-gradient(
+      90deg,
+      var(--passport-paper-edge) 0 1px,
+      color-mix(in oklab, var(--passport-ink) 16%, var(--passport-paper-edge)) 1px 2px
+    );
     pointer-events: none;
     z-index: 12;
   }
@@ -1251,14 +1256,6 @@ dialog.swiss-lightbox:modal {
 
   .passport-stack-right {
     inset-inline-end: 0.2rem;
-    flex-direction: row-reverse;
-  }
-
-  .passport-stack-slice {
-    inline-size: 2px;
-    block-size: 100%;
-    background-color: var(--passport-paper-edge);
-    border-inline: 0.5px solid color-mix(in oklab, var(--passport-ink) 14%, transparent);
   }
 }
 
@@ -1273,7 +1270,12 @@ dialog.swiss-lightbox:modal {
 
   .passport-book--closed:hover .passport-cover-leaf:not(.passport-cover-leaf--open),
   .passport-book--closed:focus-within .passport-cover-leaf:not(.passport-cover-leaf--open) {
-    transform: rotateY(-12deg);
+    transform: translateY(-3px) rotateY(-22deg);
+  }
+
+  .passport-book--closed:hover .passport-cover-shade,
+  .passport-book--closed:focus-within .passport-cover-shade {
+    opacity: 0.68;
   }
 }
 
@@ -1311,10 +1313,24 @@ dialog.swiss-lightbox:modal {
   border: 1px solid var(--passport-paper-edge);
   border-radius: 0.45rem;
   overflow: hidden;
+  cursor: pointer;
   background-image:
     radial-gradient(circle at 18% 24%, color-mix(in oklab, var(--atlas) 6%, transparent) 0 42%, transparent 43%),
     radial-gradient(circle at 82% 76%, color-mix(in oklab, var(--accent) 5%, transparent) 0 38%, transparent 39%),
     repeating-linear-gradient(0deg, color-mix(in oklab, var(--passport-ink) 2.5%, transparent) 0 1px, transparent 1px 18px);
+}
+
+.passport-page-cue {
+  display: inline-block;
+  transition: color 180ms ease, opacity 180ms ease;
+}
+
+.passport-page:hover:not(:has(.passport-stamp-item:hover)) .passport-page-footer {
+  opacity: 1;
+}
+
+.passport-page:hover:not(:has(.passport-stamp-item:hover)) .passport-page-cue {
+  color: var(--accent);
 }
 
 @media (min-width: 768px) {
@@ -1383,21 +1399,62 @@ dialog.swiss-lightbox:modal {
   inline-size: auto;
 }
 
-.passport-stamp-card {
+.passport-stamp-card,
+.passport-slot-reserved {
   transform: translate(var(--stamp-tx, 0%), var(--stamp-ty, 0%)) rotate(var(--stamp-rot, 0deg));
+  translate: 0 0;
   scale: 1;
+  cursor: pointer;
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .passport-stamp-card {
+  .passport-stamp-card,
+  .passport-slot-reserved {
     transition:
-      scale 180ms cubic-bezier(0.22, 1, 0.36, 1),
-      filter 180ms ease;
+      translate 240ms cubic-bezier(0.22, 1.32, 0.36, 1),
+      scale 240ms cubic-bezier(0.22, 1.32, 0.36, 1),
+      filter 220ms ease,
+      border-color 180ms ease;
   }
 
   .passport-stamp-card:hover,
   .passport-stamp-card:focus-visible {
-    scale: 1.03;
+    translate: 0 -8px;
+    scale: 1.09;
+    z-index: 25;
+    filter: drop-shadow(0 14px 20px var(--emblem-stamp-shadow-hover));
+  }
+
+  .passport-stamp-card:active {
+    translate: 0 -2px;
+    scale: 1.02;
+  }
+
+  .passport-slot-reserved:hover,
+  .passport-slot-reserved:focus-visible {
+    translate: 0 -6px;
+    scale: 1.06;
+    z-index: 25;
+  }
+
+  .passport-slot-reserved:active {
+    translate: 0 -2px;
+    scale: 1.01;
+  }
+
+  .passport-page-cue {
+    transition:
+      color 180ms ease,
+      opacity 180ms ease,
+      translate 200ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .passport-page:hover:not(:has(.passport-stamp-item:hover)) .passport-page-cue--prev {
+    translate: -3px 0;
+  }
+
+  .passport-page:hover:not(:has(.passport-stamp-item:hover)) .passport-page-cue--next {
+    translate: 3px 0;
   }
 }
 
@@ -1439,6 +1496,7 @@ dialog.swiss-lightbox:modal {
     inline-size: 50%;
     transform-origin: left center;
     transform-style: preserve-3d;
+    will-change: transform;
     pointer-events: none;
     z-index: 30;
     animation: passport-turn-forward 760ms cubic-bezier(0.42, 0, 0.22, 1) forwards;
@@ -1452,6 +1510,7 @@ dialog.swiss-lightbox:modal {
     inline-size: 50%;
     transform-origin: right center;
     transform-style: preserve-3d;
+    will-change: transform;
     pointer-events: none;
     z-index: 30;
     animation: passport-turn-backward 760ms cubic-bezier(0.42, 0, 0.22, 1) forwards;

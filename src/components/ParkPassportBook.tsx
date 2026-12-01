@@ -61,10 +61,17 @@ async function closeTopLayer(element: HTMLDialogElement): Promise<void> {
     element.setAttribute("data-closing", "")
     const animations = element.getAnimations({ subtree: true })
     if (animations.length > 0) {
-      await Promise.race([
-        Promise.allSettled(animations.map((a) => a.finished)),
-        new Promise((resolve) => setTimeout(resolve, 600)),
-      ])
+      let timeoutId: ReturnType<typeof setTimeout> | undefined
+      try {
+        await Promise.race([
+          Promise.allSettled(animations.map((a) => a.finished)),
+          new Promise<void>((resolve) => {
+            timeoutId = setTimeout(resolve, 600)
+          }),
+        ])
+      } finally {
+        if (timeoutId !== undefined) clearTimeout(timeoutId)
+      }
     }
     if (!element.hasAttribute("data-closing")) return
     element.removeAttribute("data-closing")
@@ -198,7 +205,7 @@ function StampGridSlot(props: {
   readonly idPrefix: string
   readonly onSelectPark: (park: ProjectedPark) => void
 }) {
-  const placement = () => computeStampPlacement(props.park.code)
+  const placement = createMemo(() => computeStampPlacement(props.park.code))
 
   return (
     <div class="passport-stamp-slot">
@@ -209,9 +216,11 @@ function StampGridSlot(props: {
             type="button"
             onClick={() => props.onSelectPark(props.park)}
             aria-label={`${props.park.name} National Park (${props.park.states.join(", ")}) — Unvisited stamp slot`}
-            class="passport-stamp-item passport-slot-reserved group relative flex flex-col items-center justify-center rounded-md p-3 text-center transition-colors hover:border-accent"
+            class="passport-stamp-item passport-slot-reserved group relative flex flex-col items-center justify-center rounded-md p-3 text-center cursor-pointer transition-colors hover:border-accent"
             style={{
-              transform: `translate(${placement().offsetXPercent}%, ${placement().offsetYPercent}%) rotate(${placement().tiltDeg}deg)`,
+              "--stamp-tx": `${placement().offsetXPercent}%`,
+              "--stamp-ty": `${placement().offsetYPercent}%`,
+              "--stamp-rot": `${placement().tiltDeg}deg`,
             }}
           >
             <div class="flex flex-col items-center gap-1.5">
@@ -325,9 +334,11 @@ function StampsPageContent(props: {
         </div>
       </Show>
 
-      <div class="flex items-center justify-between gap-2 pt-1.5 font-mono text-[8.5px] uppercase tracking-[0.16em] opacity-65 shrink-0">
-        <span>{props.side === "left" ? "← Previous" : "Stamps Sheet"}</span>
-        <span>
+      <div class="passport-page-footer flex items-center justify-between gap-2 pt-1.5 font-mono text-[8.5px] uppercase tracking-[0.16em] opacity-65 shrink-0">
+        <span class={props.side === "left" ? "passport-page-cue passport-page-cue--prev" : ""}>
+          {props.side === "left" ? "← Previous" : "Stamps Sheet"}
+        </span>
+        <span class={props.side === "right" ? "passport-page-cue passport-page-cue--next" : ""}>
           {props.side === "right"
             ? "Next →"
             : `P.${String(props.pageNumber).padStart(2, "0")}`}
@@ -582,8 +593,7 @@ export default function ParkPassportBook() {
     clearPendingFlip()
     setFlipState(null)
     setFilter(nextFilter)
-    const nextBook = buildPassportBook(allParks, nextFilter)
-    const clamped = Math.min(spreadIndex(), nextBook.spreads.length - 1)
+    const clamped = Math.min(spreadIndex(), book().spreads.length - 1)
     setSpreadIndex(clamped)
     setMobileSide(clamped <= 1 ? "right" : "left")
   }
@@ -842,19 +852,17 @@ export default function ParkPassportBook() {
           {/* Back cloth cover behind right stack */}
           <div class="passport-back-cover" aria-hidden="true" />
 
-          {/* Left & Right Paper Stack Edges (visible when open) */}
-          <Show when={spreadIndex() >= 2}>
-            <div class="passport-stack-left" aria-hidden="true">
-              <For each={Array.from({ length: stackEdges().leftLayers })}>
-                {() => <span class="passport-stack-slice" />}
-              </For>
-            </div>
-          </Show>
-          <div class="passport-stack-right" aria-hidden="true">
-            <For each={Array.from({ length: stackEdges().rightLayers })}>
-              {() => <span class="passport-stack-slice" />}
-            </For>
-          </div>
+          {/* Left & Right Paper Stack Edges (single-element CSS stack, zero DOM churn) */}
+          <div
+            class="passport-stack-left"
+            aria-hidden="true"
+            style={{ "--stack-layers": spreadIndex() >= 2 ? stackEdges().leftLayers : 0 }}
+          />
+          <div
+            class="passport-stack-right"
+            aria-hidden="true"
+            style={{ "--stack-layers": stackEdges().rightLayers }}
+          />
 
           {/* Real Hinged 3D Front Cover Leaf (Front Cover <-> Inside Front Cover Endpaper) */}
           <div
