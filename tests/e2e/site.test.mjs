@@ -13,10 +13,12 @@ import path from "node:path"
 import { after, before, test } from "node:test"
 import { deflateSync } from "node:zlib"
 import { extractIssuePhotos } from "../../src/lib/magazine/pagination.ts"
+import { computePageSlots } from "../../src/lib/magazine/pagination.ts"
 import {
   parseMagazineIssue,
   validateMagazineIssue,
 } from "../../src/lib/magazine/schema.ts"
+import { createDefaultBrief } from "../../src/lib/magazine/studio.ts"
 
 const PORT = 4399
 const BASE_URL = `http://127.0.0.1:${PORT}`
@@ -644,6 +646,9 @@ test("Magazine Studio dev server and API workflow scan, thumbnail, auto-layout, 
   const tempDir = mkdtempSync(path.join(os.tmpdir(), "magazine-studio-e2e-"))
   const cacheDirPath = path.join(ROOT_DIR, ".studio-cache")
   const cacheDirExistedBefore = existsSync(cacheDirPath)
+  const wireframeSlug = "iceland-wireframe-draft"
+  const wireframePrintDir = path.join(ROOT_DIR, "print-output", wireframeSlug)
+  const wireframePrintDirExistedBefore = existsSync(wireframePrintDir)
   let devServer = null
 
   try {
@@ -974,11 +979,130 @@ test("Magazine Studio dev server and API workflow scan, thumbnail, auto-layout, 
     assert.ok(rescanRes.data.issue, "Subsequent scan must re-hydrate saved draft issue")
     assert.equal(rescanRes.data.issue.schemaVersion, 1)
     assert.equal(rescanRes.data.issue.pages.length, generatedIssue.pages.length)
+
+    // Wireframe Draft Mode: 0 photos + partial brief auto-layout, folderless export-print, and publish guard
+    const partialBrief = {
+      ...createDefaultBrief(wireframeSlug),
+      slug: wireframeSlug,
+      tripTitle: "Iceland Wireframe Draft",
+      targetPages: 12,
+      routeStops: [],
+      numbers: [],
+    }
+    const wireframeLayoutRes = await fetchJson(
+      `${devBaseUrl}/__studio/api/auto-layout`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          photos: [],
+          brief: partialBrief,
+          fillPlaceholders: true,
+        }),
+      },
+    )
+    assert.equal(wireframeLayoutRes.status, 200)
+    const wireframeIssue = wireframeLayoutRes.data.issue
+    const parsedWireframe = parseMagazineIssue(wireframeIssue)
+    assert.equal(
+      parsedWireframe.ok,
+      true,
+      `Wireframe issue must parse cleanly: ${parsedWireframe.ok ? "" : parsedWireframe.errors.join("; ")}`,
+    )
+    const wireframeSlots = computePageSlots(wireframeIssue.pages)
+    assert.equal(
+      wireframeSlots[wireframeSlots.length - 1]?.endPage,
+      12,
+      "Wireframe auto-layout with targetPages=12 must produce 12 print pages",
+    )
+    const wireframeErrors = wireframeLayoutRes.data.warnings.filter(
+      (w) => w.severity === "error",
+    )
+    assert.deepEqual(
+      wireframeErrors,
+      [],
+      "Wireframe issue must have zero severity=error warnings",
+    )
+    assert.ok(
+      wireframeLayoutRes.data.warnings.some(
+        (w) => w.code === "placeholder-slot",
+      ),
+      "Wireframe issue must report placeholder-slot informational warning",
+    )
+
+    // Folderless export-print (dir: "") writes .typ with `none` slots and compiles PDFs if Typst is installed
+    const wireframePrintRes = await fetchJson(
+      `${devBaseUrl}/__studio/api/export-print`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          dir: "",
+          issue: wireframeIssue,
+          sheet: "letter",
+        }),
+      },
+    )
+    assert.equal(wireframePrintRes.status, 200)
+    assert.equal(wireframePrintRes.data.ok, true)
+    assert.ok(
+      wireframePrintRes.data.files.includes(`${wireframeSlug}.typ`),
+      "Folderless export-print must write .typ file",
+    )
+    const typContent = readFileSync(
+      path.join(wireframePrintRes.data.outputDir, `${wireframeSlug}.typ`),
+      "utf8",
+    )
+    assert.ok(
+      typContent.includes("none"),
+      "Wireframe .typ export must emit none for placeholder slots",
+    )
+    if (wireframePrintRes.data.typstAvailable === true) {
+      assert.ok(
+        wireframePrintRes.data.files.includes(`${wireframeSlug}.pdf`),
+        "Typst must compile screen PDF for wireframe draft",
+      )
+      assert.ok(
+        wireframePrintRes.data.files.includes(`${wireframeSlug}-print.pdf`),
+        "Typst must compile print PDF for wireframe draft",
+      )
+      assert.ok(
+        wireframePrintRes.data.files.includes(`${wireframeSlug}-booklet.pdf`),
+        "Typst must compile booklet PDF for wireframe draft",
+      )
+    }
+
+    // Publish guard blocks placeholder-filled issue with HTTP 400 and non-zero placeholderCount
+    const blockedPublishRes = await fetchJson(
+      `${devBaseUrl}/__studio/api/publish`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          dir: tempDir,
+          brief: partialBrief,
+          issue: wireframeIssue,
+        }),
+      },
+    )
+    assert.equal(
+      blockedPublishRes.status,
+      400,
+      "Publishing placeholder-filled issue without allowPlaceholders must return 400",
+    )
+    assert.ok(
+      typeof blockedPublishRes.data.placeholderCount === "number" &&
+        blockedPublishRes.data.placeholderCount > 0,
+      "Blocked publish response must include non-zero placeholderCount",
+    )
   } finally {
     await stopProcess(devServer)
     rmSync(tempDir, { recursive: true, force: true })
     if (!cacheDirExistedBefore) {
       rmSync(cacheDirPath, { recursive: true, force: true })
+    }
+    if (!wireframePrintDirExistedBefore) {
+      rmSync(wireframePrintDir, { recursive: true, force: true })
     }
   }
 })

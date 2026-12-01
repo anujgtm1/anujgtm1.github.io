@@ -27,10 +27,16 @@ If the folder contains legacy `notes.txt` or `trip.md` files, Studio imports the
    - Set magazine title, issue number, trip title, URL slug, Travel Atlas coordinates/stamp code, target print page count (`8`, `12`, `16`, `20`, `24`), and theme (`terracotta`, `ocean`, `forest`, `desert`, `blossom`, `nordic`, `olive`, `night`, `mono`, or `auto` extracted from your photos).
    - Fill in route stops, numbers at a glance, the three optional articles (*About the trip*, *Best & worst*, *Things we loved*), quote, and colophon credits.
 3. **Auto-Layout, Live Preview & Inspector (`3. Layout & Preview`)**
-   - Click **Auto-Layout Issue** to generate a paginated issue across the 29 layouts in `tools/magazine/layouts.json`.
-   - Review validation warnings (cover/back-cover placement, even-page `spread` parity, duplicate photos, consecutive heavy spreads, `maxPerIssue`, and 4-page print multiples).
+   - Toggle **Fill empty slots with wireframe placeholders** and click **Auto-Layout Draft** (or **Auto-Layout Issue**) to generate a paginated issue across the 29 layouts in `tools/magazine/layouts.json`.
+   - Click **Full-Screen Preview** from the top bar, Trip Brief, or Layout sidebar to inspect facing spreads in a clean full-viewport reader modal without sidebar clutter.
+   - Review validation warnings (cover/back-cover placement, even-page `spread` parity, duplicate photos, consecutive heavy spreads, `maxPerIssue`, placeholder slots, and 4-page print multiples).
    - Reorder, add, or delete pages and edit per-page copy or swap photo slots in the inspector while previewing facing spreads live.
-4. **Save, Publish & Print**
+4. **Wireframe Draft Mode (0 or Partial Photos)**
+   - Click **New Wireframe Draft** from the Getting Started screen or top bar to compose a complete placeholder-filled magazine issue immediately—even before selecting a photo folder.
+   - Auto-layout fills any missing photo slots with architectural wireframe placeholders (`portrait`, `landscape`, `square`, `panorama`, `tall`) and subtle `[Draft: ...]` text markers.
+   - Export folderless drafts anytime via **Download Draft JSON** (`.magazine-studio.json`), **Download Typst (.typ)** (emitting `none` wireframe frames), or **Export Print PDF** (even with no photo folder connected).
+   - Connect a photo folder later to swap real photos into placeholder slots via the inspector or by clicking any wireframe slot on the page. Publishing to the live site prompts for confirmation if any placeholder slots remain.
+5. **Save, Publish & Print**
    - **Save Draft** (or auto-save) writes `.magazine-studio.json` in your photo folder.
    - **Publish to Site** optimizes and writes WebP photos to `public/images/travel/<slug>/`, writes the validated issue JSON to `src/data/magazines/<slug>.json`, and creates/updates the Travel Atlas entry at `src/content/travel/<slug>.md`.
    - **Export Print PDF** writes `print-output/<slug>/<slug>.typ` and—when [Typst](https://typst.app/) is installed (`brew install typst`)—compiles `<slug>.pdf` (screen), `<slug>-print.pdf` (0.125 in bleed), and `<slug>-booklet.pdf` (saddle-stitch sheet imposition for Letter, A4, Tabloid, or A3).

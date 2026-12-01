@@ -28,12 +28,19 @@ import {
 import {
   MAX_ISSUE_HISTORY,
   buildPhotoUsageMap,
+  buildStudioTypstPhotoMap,
+  createDefaultPageForType,
   createIssueHistory,
   pushIssueHistory,
   redoIssueHistory,
   switchPageLayout,
   undoIssueHistory,
 } from "../../src/components/studio/studioInspector.ts"
+import {
+  createPlaceholderPhoto,
+  exportIssueToTypst,
+  isPlaceholderPhoto,
+} from "../../src/lib/magazine/index.ts"
 
 test("sanitizeSlug and isValidSlug normalize arbitrary trip names safely", () => {
   assert.equal(sanitizeSlug("Portugal, Coast to Coast!"), "portugal-coast-to-coast")
@@ -591,4 +598,83 @@ test("bounded issue undo/redo history transitions cleanly and caps at 40 entries
   assert.equal(capped.past.length, MAX_ISSUE_HISTORY)
   assert.equal(capped.past[0]?.tripTitle, "v15")
   assert.equal(capped.past[MAX_ISSUE_HISTORY - 1]?.tripTitle, `v${MAX_ISSUE_HISTORY + 14}`)
+})
+
+test("buildAiArtDirectorPrompt, inspector helpers, and Typst exporter handle wireframe placeholders cleanly", () => {
+  const brief = createDefaultBrief("iceland-draft")
+  const coverPlaceholder = createPlaceholderPhoto("Glacier cover", "portrait")
+  const spreadPlaceholder = createPlaceholderPhoto("Ring road panorama", "panorama")
+
+  const issue: MagazineIssue = {
+    schemaVersion: MAGAZINE_SCHEMA_VERSION,
+    slug: brief.slug,
+    magazineTitle: brief.magazineTitle,
+    issue: brief.issue,
+    tripTitle: "Iceland Draft",
+    date: brief.date,
+    theme: brief.theme,
+    pages: [
+      {
+        type: "cover",
+        photo: coverPlaceholder,
+        title: "Iceland",
+      },
+      {
+        type: "spread",
+        photo: spreadPlaceholder,
+        title: "South Coast",
+      },
+      {
+        type: "framed",
+        photo: {
+          src: "/__studio/api/image?dir=%2Ftmp%2Ftrip&file=waterfall.jpg&v=1",
+          alt: "Waterfall",
+        },
+      },
+    ],
+  }
+
+  const prompt = buildAiArtDirectorPrompt({
+    dir: "/Users/anuj/Trips/iceland-draft",
+    photos: [],
+    brief,
+    issue,
+    warnings: [],
+  })
+  assert.match(prompt, /p\.1 \[recto\] cover: \[placeholder: Glacier cover\]/)
+  assert.match(
+    prompt,
+    /p\.2-3 \[spread\] spread: \[placeholder: Ring road panorama\]/,
+  )
+  assert.match(prompt, /p\.4 \[verso\] framed: waterfall\.jpg/)
+
+  const addedSpread = createDefaultPageForType("spread", [], brief)
+  assert.equal(addedSpread.type, "spread")
+  if (addedSpread.type === "spread") {
+    assert.equal(isPlaceholderPhoto(addedSpread.photo), true)
+    assert.equal(addedSpread.photo.placeholderShape, "panorama")
+    assert.ok(addedSpread.photo.placeholderLabel)
+  }
+
+  const switchedMosaic = switchPageLayout(addedSpread, "mosaic", [], brief)
+  assert.equal(switchedMosaic.type, "mosaic")
+  if (switchedMosaic.type === "mosaic") {
+    assert.equal(switchedMosaic.photos.length, 5)
+    for (const ph of switchedMosaic.photos) {
+      assert.equal(isPlaceholderPhoto(ph), true)
+      assert.ok(ph.placeholderShape)
+      assert.ok(ph.placeholderLabel)
+    }
+  }
+
+  const photoPathMap = buildStudioTypstPhotoMap(issue)
+  assert.deepEqual(photoPathMap, {
+    "/__studio/api/image?dir=%2Ftmp%2Ftrip&file=waterfall.jpg&v=1":
+      "photos/waterfall.jpg",
+  })
+
+  const typst = exportIssueToTypst(issue, { photoPathMap })
+  assert.match(typst, /#cover\(none/)
+  assert.match(typst, /#spread\(none/)
+  assert.match(typst, /"photos\/waterfall\.jpg"/)
 })
