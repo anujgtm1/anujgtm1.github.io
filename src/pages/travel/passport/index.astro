@@ -1,0 +1,30 @@
+---
+import PageLayout from "@layouts/PageLayout.astro"
+import TopLayout from "@layouts/TopLayout.astro"
+import BottomLayout from "@layouts/BottomLayout.astro"
+import ParkPassportBook from "@components/ParkPassportBook"
+---
+
+<PageLayout
+  title="National Parks Passport"
+  description="Interactive National Parks Stamps Passport recording all 64 U.S. National Parks with perforated WPA stamps and weathered cancellation ink."
+>
+  <TopLayout>
+    <div class="space-y-3 pb-2">
+      <a
+        href="/travel/"
+        class="inline-flex items-center gap-1.5 font-mono text-xs uppercase tracking-[0.14em] text-ink-muted hover:text-accent transition-colors"
+      >
+        <span aria-hidden="true">←</span>
+        <span>Back to Travel Atlas</span>
+      </a>
+      <h1 class="editorial-title text-ink">National Parks Passport</h1>
+    </div>
+  </TopLayout>
+
+  <BottomLayout>
+    <div class="pb-10">
+      <ParkPassportBook client:load />
+    </div>
+  </BottomLayout>
+</PageLayout>

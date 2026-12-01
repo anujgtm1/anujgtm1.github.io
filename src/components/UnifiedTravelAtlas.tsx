@@ -24,6 +24,7 @@ import {
   projectNaturalEarth,
 } from "@lib/worldProjection"
 import ParkEmblem from "./ParkEmblem"
+import ParkPassportBook from "./ParkPassportBook"
 
 type Props = {
   readonly trips: readonly TravelItem[]
@@ -31,7 +32,7 @@ type Props = {
 }
 
 type AtlasScope = "world" | "us"
-type ViewMode = "map" | "poster"
+type ViewMode = "map" | "poster" | "passport"
 
 type WorldSelection =
   | { readonly kind: "none" }
@@ -482,7 +483,10 @@ export default function UnifiedTravelAtlas(props: Props) {
               <button
                 type="button"
                 aria-pressed={scope() === "world"}
-                onClick={() => setScope("world")}
+                onClick={() => {
+                  setScope("world")
+                  if (viewMode() === "passport") setViewMode("map")
+                }}
                 class={`rounded-md px-3.5 py-1.5 text-xs font-mono uppercase tracking-wider transition-colors ${
                   scope() === "world"
                     ? "bg-ink text-bg font-semibold"
@@ -543,6 +547,26 @@ export default function UnifiedTravelAtlas(props: Props) {
                   <rect x="9" y="9" width="5" height="5" rx="1" />
                 </svg>
                 <span>Poster</span>
+              </button>
+              <button
+                type="button"
+                aria-pressed={scope() === "us" && viewMode() === "passport"}
+                onClick={() => {
+                  setScope("us")
+                  setViewMode("passport")
+                }}
+                class={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-mono uppercase tracking-wider transition-colors ${
+                  scope() === "us" && viewMode() === "passport"
+                    ? "bg-accent text-bg font-semibold"
+                    : "text-ink-muted hover:text-ink"
+                }`}
+              >
+                <svg class="size-3.5" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+                  <rect x="2.5" y="2" width="11" height="12" rx="1.5" />
+                  <line x1="5" y1="2" x2="5" y2="14" />
+                  <circle cx="9.5" cy="7.5" r="2" />
+                </svg>
+                <span>Passport</span>
               </button>
             </div>
           </div>
@@ -1241,6 +1265,11 @@ export default function UnifiedTravelAtlas(props: Props) {
               )}
             </For>
           </ul>
+        </Show>
+
+        {/* U.S. STAMPS PASSPORT MODE */}
+        <Show when={viewMode() === "passport"}>
+          <ParkPassportBook onSelectPark={openParkModal} />
         </Show>
       </Show>
 
