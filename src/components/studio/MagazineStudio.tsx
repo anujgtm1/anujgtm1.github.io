@@ -1371,7 +1371,7 @@ export default function MagazineStudio() {
                   return (
                     <article
                       data-photo-index={idx()}
-                      class={`studio-photo-card ${
+                      class={`studio-photo-card not-prose ${
                         isSkipped() ? "studio-photo-card--skipped" : ""
                       } ${isSelected() ? "studio-photo-card--selected" : ""}`}
                       onClick={() => setSelectedPhotoIndex(idx())}
