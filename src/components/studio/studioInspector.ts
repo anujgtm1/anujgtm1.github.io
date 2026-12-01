@@ -145,6 +145,35 @@ export const ADDABLE_PAGE_TYPES: readonly MagazinePageType[] = [
   "back-cover",
 ] as const
 
+export const INTERIOR_CYCLE_PAGE_TYPES: readonly MagazinePageType[] = [
+  "full-bleed",
+  "framed",
+  "bordered",
+  "duo",
+  "pair",
+  "hero",
+  "hero-side",
+  "mosaic",
+  "photo-grid",
+  "strips",
+  "bands",
+  "tiles",
+  "inset",
+  "scrapbook",
+  "justified",
+  "spread",
+  "opener",
+  "story",
+  "field-notes",
+  "glance",
+  "route",
+  "best-worst",
+  "loved",
+  "quote",
+  "contents",
+  "colophon",
+] as const
+
 export function studioEntryToMagazinePhoto(entry: StudioPhotoEntry): MagazinePhoto {
   return {
     src: entry.previewUrl || entry.filename,
@@ -1021,6 +1050,33 @@ export function switchPageLayout(
         "Unhandled page type in switchPageLayout",
       )
   }
+}
+
+export function cyclePageLayout(
+  page: MagazinePage,
+  direction: "prev" | "next",
+  photos: readonly StudioPhotoEntry[],
+  brief: StudioTripBrief,
+): MagazinePage {
+  if (page.type === "cover" || page.type === "back-cover") {
+    return page
+  }
+  const idx = INTERIOR_CYCLE_PAGE_TYPES.indexOf(page.type)
+  let targetType: MagazinePageType
+  if (idx < 0) {
+    targetType =
+      direction === "next"
+        ? INTERIOR_CYCLE_PAGE_TYPES[0]
+        : INTERIOR_CYCLE_PAGE_TYPES[INTERIOR_CYCLE_PAGE_TYPES.length - 1]
+  } else {
+    const nextIdx =
+      direction === "next"
+        ? (idx + 1) % INTERIOR_CYCLE_PAGE_TYPES.length
+        : (idx - 1 + INTERIOR_CYCLE_PAGE_TYPES.length) %
+          INTERIOR_CYCLE_PAGE_TYPES.length
+    targetType = INTERIOR_CYCLE_PAGE_TYPES[nextIdx]
+  }
+  return switchPageLayout(page, targetType, photos, brief)
 }
 
 export function syncPhotoEditsIntoIssue(

@@ -26,6 +26,7 @@ import {
 import type { TravelRegion } from "../../types/domain"
 import {
   ALL_PHOTO_TAGS,
+  AUTO_LAYOUT_VARIATIONS,
   MAGAZINE_THEME_NAMES,
   MAGAZINE_THEMES,
   TRAVEL_REGIONS,
@@ -36,11 +37,14 @@ import {
   exportIssueToTypst,
   generateAutoIssue,
   getLayoutDefinition,
+  isMagazinePageType,
   isPlaceholderPhoto,
   isTravelRegion,
+  normalizeAutoLayoutVariation,
   resolveMagazineTheme,
   sanitizeSlug,
   validateMagazineIssue,
+  type AutoLayoutVariationId,
   type MagazineValidationWarning,
 } from "../../lib/magazine"
 import { MagazineReader } from "../magazine"
@@ -51,6 +55,7 @@ import {
   buildStudioTypstPhotoMap,
   createDefaultPageForType,
   createIssueHistory,
+  cyclePageLayout,
   extractNormalizedPhotoFilename,
   getEditablePhotoSlots,
   pushIssueHistory,
@@ -236,6 +241,8 @@ export default function MagazineStudio() {
   const [addPageType, setAddPageType] = createSignal<MagazinePageType>("full-bleed")
   const [printSheet, setPrintSheet] = createSignal("letter")
   const [fillPlaceholders, setFillPlaceholders] = createSignal(true)
+  const [layoutVariation, setLayoutVariation] =
+    createSignal<AutoLayoutVariationId>(0)
   const [fullScreenPreviewOpen, setFullScreenPreviewOpen] = createSignal(false)
 
   const [saveState, setSaveState] = createSignal<
@@ -539,6 +546,7 @@ export default function MagazineStudio() {
       setBrief(data.brief)
       setIssue(data.issue)
       setIssueHistory(createIssueHistory())
+      setLayoutVariation(0)
       setSelectedPageIndex(0)
       setSelectedPhotoIndex(0)
       setSaveState("saved")
@@ -698,6 +706,7 @@ export default function MagazineStudio() {
     setBrief(newBrief)
     setIssue(draftIssue)
     setIssueHistory(createIssueHistory())
+    setLayoutVariation(0)
     setSelectedPageIndex(0)
     setSelectedPhotoIndex(0)
     setSaveState("idle")
@@ -753,9 +762,16 @@ export default function MagazineStudio() {
     })
   }
 
-  async function handleAutoLayout(): Promise<void> {
-    const currentBrief = brief()
+  async function handleAutoLayout(opts?: {
+    readonly briefOverride?: StudioTripBrief
+    readonly advanceVariation?: boolean
+  }): Promise<void> {
+    const currentBrief = opts?.briefOverride ?? brief()
     if (!currentBrief) return
+    const shouldAdvance = opts?.advanceVariation ?? issue() !== null
+    const nextVariation = normalizeAutoLayoutVariation(
+      shouldAdvance ? layoutVariation() + 1 : layoutVariation(),
+    )
     setBusyAction("layout")
     try {
       const res = await postJson<{
@@ -765,14 +781,20 @@ export default function MagazineStudio() {
         photos: photos(),
         brief: currentBrief,
         fillPlaceholders: fillPlaceholders(),
+        variation: nextVariation,
       })
       recordIssueSnapshot()
+      setLayoutVariation(nextVariation)
       setIssue(res.issue)
       setSelectedPageIndex(0)
       scheduleAutoSave()
+      const slots = computePageSlots(res.issue.pages)
+      const printPages = slots[slots.length - 1]?.endPage ?? res.issue.pages.length
+      const preset = AUTO_LAYOUT_VARIATIONS[nextVariation]
+      const modeLabel = fillPlaceholders() ? "draft" : "issue"
       setToast({
         kind: "info",
-        title: `Generated ${res.issue.pages.length}-slot layout`,
+        title: `Generated ${printPages}-page ${modeLabel} · ${preset.name} (${nextVariation + 1}/${AUTO_LAYOUT_VARIATIONS.length})`,
         detail:
           res.warnings.length > 0
             ? `${res.warnings.length} pacing/print warning(s)`
@@ -787,6 +809,17 @@ export default function MagazineStudio() {
     } finally {
       setBusyAction(null)
     }
+  }
+
+  async function handleSelectTargetPages(targetPages: number): Promise<void> {
+    const current = brief()
+    if (!current || busyAction() !== null) return
+    const nextBrief: StudioTripBrief = { ...current, targetPages }
+    updateBrief(() => nextBrief)
+    await handleAutoLayout({
+      briefOverride: nextBrief,
+      advanceVariation: false,
+    })
   }
 
   async function handlePublish(allowPlaceholders = false): Promise<void> {
@@ -1180,9 +1213,14 @@ export default function MagazineStudio() {
     mutatePages((pages) => pages.map((p, i) => (i === idx ? updater(p) : p)))
   }
 
-  function handleSwitchPageLayout(targetType: MagazinePageType) {
+  function handleSwitchPageLayout(
+    targetType: MagazinePageType,
+    overridePageIndex?: number,
+  ) {
     const currentBrief = brief()
-    const currentPage = selectedPage()
+    const currentIssue = issue()
+    const idx = overridePageIndex ?? selectedPageIndex()
+    const currentPage = currentIssue?.pages[idx]
     if (!currentBrief || !currentPage || currentPage.type === targetType) return
     recordIssueSnapshot()
     const converted = switchPageLayout(
@@ -1191,8 +1229,27 @@ export default function MagazineStudio() {
       photos(),
       currentBrief,
     )
-    const idx = selectedPageIndex()
     mutatePages((pages) => pages.map((p, i) => (i === idx ? converted : p)))
+  }
+
+  function handleCyclePageLayout(
+    direction: "prev" | "next",
+    overridePageIndex?: number,
+  ) {
+    const currentBrief = brief()
+    const currentIssue = issue()
+    const idx = overridePageIndex ?? selectedPageIndex()
+    const currentPage = currentIssue?.pages[idx]
+    if (!currentBrief || !currentPage) return
+    const shifted = cyclePageLayout(
+      currentPage,
+      direction,
+      photos(),
+      currentBrief,
+    )
+    if (shifted === currentPage) return
+    recordIssueSnapshot()
+    mutatePages((pages) => pages.map((p, i) => (i === idx ? shifted : p)))
   }
 
   function openPhotoPicker(
@@ -2580,6 +2637,38 @@ export default function MagazineStudio() {
             {/* Left Sidebar */}
             <aside class="studio-panel p-4 space-y-4">
               <div class="flex flex-col gap-2">
+                <div class="space-y-1.5">
+                  <div class="flex items-center justify-between text-xs">
+                    <span class="editorial-kicker">Pages</span>
+                    <span class="font-mono text-[11px] text-ink-muted">
+                      {totalPrintPages() > 0
+                        ? `${totalPrintPages()}p live`
+                        : `${brief()?.targetPages ?? 16}p target`}
+                    </span>
+                  </div>
+                  <div
+                    class="studio-page-count-pills"
+                    role="group"
+                    aria-label="Target page count"
+                  >
+                    <For each={TARGET_PAGE_OPTIONS}>
+                      {(count) => {
+                        const isActive = () => brief()?.targetPages === count
+                        return (
+                          <button
+                            type="button"
+                            class="studio-count-pill"
+                            aria-pressed={isActive()}
+                            disabled={busyAction() !== null}
+                            onClick={() => void handleSelectTargetPages(count)}
+                          >
+                            {count}
+                          </button>
+                        )
+                      }}
+                    </For>
+                  </div>
+                </div>
                 <label class="studio-switch-label">
                   <span>Fill empty slots with wireframe placeholders</span>
                   <input
@@ -2594,7 +2683,11 @@ export default function MagazineStudio() {
                   type="button"
                   class="studio-btn studio-btn--primary w-full"
                   disabled={busyAction() !== null}
-                  onClick={() => void handleAutoLayout()}
+                  onClick={() =>
+                    void handleAutoLayout({
+                      advanceVariation: issue() !== null,
+                    })
+                  }
                 >
                   {busyAction() === "layout"
                     ? "Generating Layout…"
@@ -2602,6 +2695,10 @@ export default function MagazineStudio() {
                       ? "Auto-Layout Draft"
                       : "Auto-Layout Issue"}
                 </button>
+                <p class="font-mono text-[11px] text-ink-muted text-center">
+                  Style: {AUTO_LAYOUT_VARIATIONS[layoutVariation()].name} (
+                  {layoutVariation() + 1}/{AUTO_LAYOUT_VARIATIONS.length})
+                </p>
                 <button
                   type="button"
                   class="studio-btn w-full"
@@ -2681,66 +2778,128 @@ export default function MagazineStudio() {
                     {(slot) => {
                       const def = () => getLayoutDefinition(slot.type)
                       const pageRef = () => issue()?.pages[slot.pageIndex]
-                      const photoCount = () =>
-                        pageRef() ? getEditablePhotoSlots(pageRef() as MagazinePage).length : 0
+                      const photoCount = () => {
+                        const p = pageRef()
+                        return p ? getEditablePhotoSlots(p).length : 0
+                      }
                       const label = () =>
                         slot.startPage === slot.endPage
                           ? `p.${slot.startPage}`
                           : `p.${slot.startPage}–${slot.endPage}`
+                      const isSelected = () =>
+                        selectedPageIndex() === slot.pageIndex
+                      const isCoverLocked = () =>
+                        slot.type === "cover" || slot.type === "back-cover"
 
                       return (
                         <div
                           class={`studio-page-row ${
-                            selectedPageIndex() === slot.pageIndex
-                              ? "studio-page-row--active"
-                              : ""
+                            isSelected() ? "studio-page-row--active" : ""
                           }`}
                         >
-                          <button
-                            type="button"
-                            class="flex-1 text-left flex items-center justify-between gap-2 text-xs min-w-0"
-                            onClick={() => setSelectedPageIndex(slot.pageIndex)}
-                          >
-                            <span class="font-mono text-ink-muted shrink-0">
-                              {label()}
-                            </span>
-                            <span class="font-medium text-ink truncate">
-                              {def().label}
-                            </span>
-                            <span class="font-mono text-[11px] text-ink-muted shrink-0">
-                              {photoCount()}p
-                            </span>
-                          </button>
+                          <div class="studio-page-row-main">
+                            <button
+                              type="button"
+                              class="flex-1 text-left flex items-center justify-between gap-2 text-xs min-w-0"
+                              onClick={() => setSelectedPageIndex(slot.pageIndex)}
+                            >
+                              <span class="font-mono text-ink-muted shrink-0">
+                                {label()}
+                              </span>
+                              <span class="font-medium text-ink truncate">
+                                {def().label}
+                              </span>
+                              <span class="font-mono text-[11px] text-ink-muted shrink-0">
+                                {photoCount()}p
+                              </span>
+                            </button>
 
-                          <div class="flex items-center gap-1 shrink-0">
-                            <button
-                              type="button"
-                              class="studio-btn !min-block-size-0 !py-0.5 !px-1.5 text-[11px]"
-                              aria-label="Move page up"
-                              disabled={slot.pageIndex === 0}
-                              onClick={() => movePage(slot.pageIndex, -1)}
-                            >
-                              ↑
-                            </button>
-                            <button
-                              type="button"
-                              class="studio-btn !min-block-size-0 !py-0.5 !px-1.5 text-[11px]"
-                              aria-label="Move page down"
-                              disabled={slot.pageIndex >= pageSlots().length - 1}
-                              onClick={() => movePage(slot.pageIndex, 1)}
-                            >
-                              ↓
-                            </button>
-                            <button
-                              type="button"
-                              class="studio-btn !min-block-size-0 !py-0.5 !px-1.5 text-[11px]"
-                              aria-label="Delete page"
-                              disabled={pageSlots().length <= 1}
-                              onClick={() => deletePage(slot.pageIndex)}
-                            >
-                              ×
-                            </button>
+                            <div class="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                class="studio-btn !min-block-size-0 !py-0.5 !px-1.5 text-[11px]"
+                                aria-label="Move page up"
+                                disabled={slot.pageIndex === 0}
+                                onClick={() => movePage(slot.pageIndex, -1)}
+                              >
+                                ↑
+                              </button>
+                              <button
+                                type="button"
+                                class="studio-btn !min-block-size-0 !py-0.5 !px-1.5 text-[11px]"
+                                aria-label="Move page down"
+                                disabled={slot.pageIndex >= pageSlots().length - 1}
+                                onClick={() => movePage(slot.pageIndex, 1)}
+                              >
+                                ↓
+                              </button>
+                              <button
+                                type="button"
+                                class="studio-btn !min-block-size-0 !py-0.5 !px-1.5 text-[11px]"
+                                aria-label="Delete page"
+                                disabled={pageSlots().length <= 1}
+                                onClick={() => deletePage(slot.pageIndex)}
+                              >
+                                ×
+                              </button>
+                            </div>
                           </div>
+
+                          <Show when={isSelected()}>
+                            <div class="studio-inline-shifter">
+                              <button
+                                type="button"
+                                class="studio-btn !min-block-size-0 !py-0.5 !px-2 text-xs"
+                                aria-label="Previous layout for selected page"
+                                title={
+                                  isCoverLocked()
+                                    ? "Cover / Back Cover stay locked; use dropdown to override"
+                                    : "Previous layout"
+                                }
+                                disabled={isCoverLocked()}
+                                onClick={() =>
+                                  handleCyclePageLayout("prev", slot.pageIndex)
+                                }
+                              >
+                                ‹
+                              </button>
+                              <select
+                                aria-label="Inline shift page layout"
+                                class="studio-select !py-0.5 !px-2 !text-[11px]"
+                                value={slot.type}
+                                onChange={(e) => {
+                                  const next = e.currentTarget.value
+                                  if (isMagazinePageType(next)) {
+                                    handleSwitchPageLayout(next, slot.pageIndex)
+                                  }
+                                }}
+                              >
+                                <For each={ADDABLE_PAGE_TYPES}>
+                                  {(t) => (
+                                    <option value={t}>
+                                      {getLayoutDefinition(t).label}
+                                    </option>
+                                  )}
+                                </For>
+                              </select>
+                              <button
+                                type="button"
+                                class="studio-btn !min-block-size-0 !py-0.5 !px-2 text-xs"
+                                aria-label="Next layout for selected page"
+                                title={
+                                  isCoverLocked()
+                                    ? "Cover / Back Cover stay locked; use dropdown to override"
+                                    : "Next layout"
+                                }
+                                disabled={isCoverLocked()}
+                                onClick={() =>
+                                  handleCyclePageLayout("next", slot.pageIndex)
+                                }
+                              >
+                                ›
+                              </button>
+                            </div>
+                          </Show>
                         </div>
                       )
                     }}
@@ -3013,7 +3172,7 @@ export default function MagazineStudio() {
             </aside>
 
             {/* Right Main Stage: Live Reader */}
-            <div class="min-w-0">
+            <div class="min-w-0 space-y-3">
               <Show
                 when={issue()}
                 fallback={
@@ -3026,13 +3185,82 @@ export default function MagazineStudio() {
                 }
               >
                 {(resolvedIssue) => (
-                  <MagazineReader
-                    issue={resolvedIssue()}
-                    embedded={true}
-                    activePageIndex={selectedPageIndex()}
-                    onActivePageChange={setSelectedPageIndex}
-                    onPlaceholderSlotClick={handleReaderPlaceholderSlotClick}
-                  />
+                  <>
+                    <Show when={selectedPage()}>
+                      {(activePageAccessor) => {
+                        const activePage = () => activePageAccessor()
+                        const isCoverLocked = () =>
+                          activePage().type === "cover" ||
+                          activePage().type === "back-cover"
+                        return (
+                          <div class="studio-stage-layout-bar">
+                            <span class="editorial-kicker shrink-0">
+                              Page Layout:
+                            </span>
+                            <div class="studio-layout-shifter">
+                              <button
+                                type="button"
+                                class="studio-btn !min-block-size-0 !py-1 !px-2 text-xs"
+                                aria-label="Previous active page layout"
+                                title={
+                                  isCoverLocked()
+                                    ? "Cover / Back Cover stay locked; use dropdown to override"
+                                    : "Previous page layout"
+                                }
+                                disabled={isCoverLocked()}
+                                onClick={() => handleCyclePageLayout("prev")}
+                              >
+                                ‹
+                              </button>
+                              <select
+                                aria-label="Active page layout"
+                                class="studio-select !py-1 !text-xs"
+                                value={activePage().type}
+                                onChange={(e) => {
+                                  const next = e.currentTarget.value
+                                  if (isMagazinePageType(next)) {
+                                    handleSwitchPageLayout(next)
+                                  }
+                                }}
+                              >
+                                <For each={ADDABLE_PAGE_TYPES}>
+                                  {(t) => (
+                                    <option value={t}>
+                                      {getLayoutDefinition(t).label}
+                                    </option>
+                                  )}
+                                </For>
+                              </select>
+                              <button
+                                type="button"
+                                class="studio-btn !min-block-size-0 !py-1 !px-2 text-xs"
+                                aria-label="Next active page layout"
+                                title={
+                                  isCoverLocked()
+                                    ? "Cover / Back Cover stay locked; use dropdown to override"
+                                    : "Next page layout"
+                                }
+                                disabled={isCoverLocked()}
+                                onClick={() => handleCyclePageLayout("next")}
+                              >
+                                ›
+                              </button>
+                            </div>
+                            <span class="font-mono text-[11px] text-ink-muted ml-auto truncate">
+                              {getLayoutDefinition(activePage().type).description}
+                            </span>
+                          </div>
+                        )
+                      }}
+                    </Show>
+                    <MagazineReader
+                      issue={resolvedIssue()}
+                      embedded={true}
+                      activePageIndex={selectedPageIndex()}
+                      onActivePageChange={setSelectedPageIndex}
+                      onPlaceholderSlotClick={handleReaderPlaceholderSlotClick}
+                    />
+                  </>
                 )}
               </Show>
             </div>

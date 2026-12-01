@@ -297,20 +297,91 @@ dialog.studio-focal-dialog:modal {
   }
 }
 
+.studio-page-count-pills {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 0.35rem;
+}
+
+.studio-count-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-block-size: 2rem;
+  padding: 0.25rem 0.4rem;
+  border-radius: 9999px;
+  border: 1px solid var(--border);
+  background-color: var(--bg);
+  color: var(--ink-muted);
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 0.72rem;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+}
+
+.studio-count-pill:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--ink);
+}
+
+.studio-count-pill[aria-pressed="true"] {
+  background-color: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.studio-count-pill:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 .studio-page-row {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
+  flex-direction: column;
+  gap: 0.4rem;
   padding: 0.45rem 0.6rem;
   border: 1px solid var(--border);
   border-radius: 0.5rem;
   background-color: var(--bg);
 }
 
+.studio-page-row-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
 .studio-page-row--active {
   border-color: var(--accent);
   background-color: var(--accent-soft);
+}
+
+.studio-inline-shifter {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.3rem;
+  padding-block-start: 0.35rem;
+  border-block-start: 1px dashed color-mix(in oklab, var(--border) 80%, transparent);
+}
+
+.studio-stage-layout-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  padding: 0.55rem 0.85rem;
+  border: 1px solid var(--border);
+  border-radius: 0.65rem;
+  background-color: var(--surface-elevated);
+}
+
+.studio-layout-shifter {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
 }
 
 .studio-slot-row {

@@ -26,11 +26,13 @@ import {
   type StudioPhotoEntry,
 } from "../../src/types/magazine.ts"
 import {
+  INTERIOR_CYCLE_PAGE_TYPES,
   MAX_ISSUE_HISTORY,
   buildPhotoUsageMap,
   buildStudioTypstPhotoMap,
   createDefaultPageForType,
   createIssueHistory,
+  cyclePageLayout,
   pushIssueHistory,
   redoIssueHistory,
   switchPageLayout,
@@ -677,4 +679,76 @@ test("buildAiArtDirectorPrompt, inspector helpers, and Typst exporter handle wir
   assert.match(typst, /#cover\(none/)
   assert.match(typst, /#spread\(none/)
   assert.match(typst, /"photos\/waterfall\.jpg"/)
+})
+
+test("cyclePageLayout steps forward/backward through interior layouts, preserves photos/copy, and keeps cover/back-cover locked", () => {
+  const brief = createDefaultBrief("porto-2026")
+  const photos: readonly StudioPhotoEntry[] = Array.from({ length: 5 }, (_, i) => ({
+    filename: `p0${i + 1}.jpg`,
+    thumbUrl: `/__studio/api/thumb?dir=%2Ftmp&file=p0${i + 1}.jpg&w=480&v=1`,
+    previewUrl: `/__studio/api/image?dir=%2Ftmp&file=p0${i + 1}.jpg&v=1`,
+    width: 1600,
+    height: 1200,
+    ratio: 1.333,
+    shape: "landscape",
+    focalPoint: { x: 50, y: 50 },
+    topCalm: true,
+    bottomCalm: true,
+    averageColor: "#887766",
+    tags: [],
+  }))
+
+  // Locked cover & back-cover
+  const coverPage: MagazinePage = {
+    type: "cover",
+    photo: { src: photos[0].previewUrl, alt: "Cover" },
+    title: "Porto",
+  }
+  assert.equal(cyclePageLayout(coverPage, "next", photos, brief), coverPage)
+  assert.equal(cyclePageLayout(coverPage, "prev", photos, brief), coverPage)
+
+  const backPage: MagazinePage = {
+    type: "back-cover",
+    photo: { src: photos[1].previewUrl, alt: "Back" },
+  }
+  assert.equal(cyclePageLayout(backPage, "next", photos, brief), backPage)
+  assert.equal(cyclePageLayout(backPage, "prev", photos, brief), backPage)
+
+  // Step forward and backward across interior layouts preserving photo + title
+  const startPage: MagazinePage = {
+    type: "full-bleed",
+    photo: { src: photos[0].previewUrl, alt: "Riverfront" },
+    title: "Ribeira",
+  }
+  const second = cyclePageLayout(startPage, "next", photos, brief)
+  assert.equal(second.type, INTERIOR_CYCLE_PAGE_TYPES[1])
+  if (second.type === "framed") {
+    assert.equal(second.photo.src, photos[0].previewUrl)
+    assert.equal(second.title, "Ribeira")
+  }
+
+  const backToStart = cyclePageLayout(second, "prev", photos, brief)
+  assert.equal(backToStart.type, "full-bleed")
+  if (backToStart.type === "full-bleed") {
+    assert.equal(backToStart.photo.src, photos[0].previewUrl)
+    assert.equal(backToStart.title, "Ribeira")
+  }
+
+  // Wrap-around from first to last and last to first
+  const wrappedPrev = cyclePageLayout(startPage, "prev", photos, brief)
+  assert.equal(
+    wrappedPrev.type,
+    INTERIOR_CYCLE_PAGE_TYPES[INTERIOR_CYCLE_PAGE_TYPES.length - 1],
+  )
+  const wrappedNext = cyclePageLayout(wrappedPrev, "next", photos, brief)
+  assert.equal(wrappedNext.type, INTERIOR_CYCLE_PAGE_TYPES[0])
+
+  // Blank transitions into interior cycle cleanly
+  const fromBlankNext = cyclePageLayout({ type: "blank" }, "next", photos, brief)
+  assert.equal(fromBlankNext.type, INTERIOR_CYCLE_PAGE_TYPES[0])
+  const fromBlankPrev = cyclePageLayout({ type: "blank" }, "prev", photos, brief)
+  assert.equal(
+    fromBlankPrev.type,
+    INTERIOR_CYCLE_PAGE_TYPES[INTERIOR_CYCLE_PAGE_TYPES.length - 1],
+  )
 })
