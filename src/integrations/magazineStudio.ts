@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from "node:http"
 import type { Plugin, ViteDevServer } from "vite"
 import { execFile } from "node:child_process"
 import { createHash } from "node:crypto"
+import fsSync from "node:fs"
 import fs from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
@@ -96,6 +97,14 @@ const TYPST_DIRECT_EXTENSIONS: ReadonlySet<string> = new Set([
 ])
 
 const DEFAULT_SAMPLE_CANDIDATE = "~/Projects/travel-magazine/photos"
+
+const AFFINITY_APP_CANDIDATES: readonly string[] = [
+  "Affinity",
+  "Affinity Photo 2",
+  "Affinity Photo",
+  "Affinity Publisher 2",
+  "Affinity Designer 2",
+] as const
 
 const SHEET_DIMENSIONS_IN: Readonly<Record<string, readonly [number, number]>> = {
   letter: [11, 8.5],
@@ -345,6 +354,7 @@ async function analyzePhotoFile(
   }
 
   const stat = await fs.stat(filePath)
+  const mtimeVersion = Math.round(stat.mtimeMs)
   const readablePath = await ensureReadableImagePath(filePath, cacheDir, sharpFn)
   const dirParam = encodeURIComponent(dir)
   const fileParam = encodeURIComponent(filename)
@@ -362,8 +372,8 @@ async function analyzePhotoFile(
     return {
       photo: {
         filename,
-        thumbUrl: `/__studio/api/thumb?dir=${dirParam}&file=${fileParam}&w=480`,
-        previewUrl: `/__studio/api/image?dir=${dirParam}&file=${fileParam}`,
+        thumbUrl: `/__studio/api/thumb?dir=${dirParam}&file=${fileParam}&w=480&v=${mtimeVersion}`,
+        previewUrl: `/__studio/api/image?dir=${dirParam}&file=${fileParam}&v=${mtimeVersion}`,
         width,
         height,
         ratio,
@@ -435,8 +445,8 @@ async function analyzePhotoFile(
   return {
     photo: {
       filename,
-      thumbUrl: `/__studio/api/thumb?dir=${dirParam}&file=${fileParam}&w=480`,
-      previewUrl: `/__studio/api/image?dir=${dirParam}&file=${fileParam}`,
+      thumbUrl: `/__studio/api/thumb?dir=${dirParam}&file=${fileParam}&w=480&v=${mtimeVersion}`,
+      previewUrl: `/__studio/api/image?dir=${dirParam}&file=${fileParam}&v=${mtimeVersion}`,
       width,
       height,
       ratio,
@@ -474,8 +484,9 @@ async function getOrCreateCachedImage(
   const extOut = sharpFn ? "webp" : "jpg"
   const contentType = sharpFn ? "image/webp" : "image/jpeg"
 
+  const mtimeVersion = Math.round(stat.mtimeMs)
   const hash = createHash("sha1")
-    .update(`${filePath}:${stat.mtimeMs}:${stat.size}:${width}:${quality}:${extOut}`)
+    .update(`${filePath}:${mtimeVersion}:${stat.mtimeMs}:${stat.size}:${width}:${quality}:${extOut}`)
     .digest("hex")
     .slice(0, 20)
   const bucketDir = path.join(cacheDir, "images")
@@ -610,6 +621,28 @@ function collectPagePhotoRefs(pages: readonly MagazinePage[]): readonly Magazine
     })
   }
   return photos
+}
+
+function refreshIssuePhotoVersions(
+  issue: MagazineIssue,
+  photos: readonly StudioPhotoEntry[],
+): MagazineIssue {
+  const previewByFilename = new Map<string, string>()
+  for (const entry of photos) {
+    previewByFilename.set(entry.filename, entry.previewUrl)
+  }
+  return {
+    ...issue,
+    pages: issue.pages.map((page) =>
+      mapMagazinePagePhotos(page, (photo) => {
+        if (!photo.src.startsWith("/__studio/api/")) return photo
+        const filename = resolveFilenameFromPhotoSrc(photo.src)
+        if (!filename) return photo
+        const nextSrc = previewByFilename.get(filename)
+        return nextSrc && nextSrc !== photo.src ? { ...photo, src: nextSrc } : photo
+      }),
+    ),
+  }
 }
 
 function resolveSheetDimensions(sheetName: string | undefined): readonly [number, number] {
@@ -789,6 +822,7 @@ function toValidDateIso(rawDate: string, fallbackTaken?: string): string {
 
 function studioApiPlugin(rootDir: string): Plugin {
   const cacheDir = path.join(rootDir, ".studio-cache")
+  const lastSelfSaveMs = new Map<string, number>()
 
   const handleRequest = async (
     req: IncomingMessage,
@@ -971,6 +1005,8 @@ function studioApiPlugin(rootDir: string): Plugin {
         if (savedState) {
           brief = savedState.brief
           issue = savedState.issue
+            ? refreshIssuePhotoVersions(savedState.issue, photos)
+            : null
         } else {
           const tripMdPath = path.join(dir, "trip.md")
           const folderName = path.basename(dir)
@@ -1019,7 +1055,10 @@ function studioApiPlugin(rootDir: string): Plugin {
         const cached = await getOrCreateCachedImage(dir, fileParam, width, 78, cacheDir)
         res.statusCode = 200
         res.setHeader("Content-Type", cached.contentType)
-        res.setHeader("Cache-Control", "public, max-age=3600")
+        res.setHeader(
+          "Cache-Control",
+          url.searchParams.has("v") ? "public, max-age=3600" : "no-store",
+        )
         res.end(cached.buffer)
         return true
       }
@@ -1035,8 +1074,176 @@ function studioApiPlugin(rootDir: string): Plugin {
         const cached = await getOrCreateCachedImage(dir, fileParam, 2000, 86, cacheDir)
         res.statusCode = 200
         res.setHeader("Content-Type", cached.contentType)
-        res.setHeader("Cache-Control", "public, max-age=3600")
+        res.setHeader(
+          "Cache-Control",
+          url.searchParams.has("v") ? "public, max-age=3600" : "no-store",
+        )
         res.end(cached.buffer)
+        return true
+      }
+
+      if (method === "GET" && route === "/__studio/api/watch") {
+        const dirParam = url.searchParams.get("dir") ?? ""
+        if (!dirParam.trim()) {
+          sendJson(res, 400, { error: "Missing 'dir' query parameter." })
+          return true
+        }
+        const dir = path.resolve(expandTilde(dirParam))
+        if (!(await isDirectory(dir))) {
+          sendJson(res, 404, { error: `Folder not found: ${dir}` })
+          return true
+        }
+
+        res.statusCode = 200
+        res.setHeader("Content-Type", "text/event-stream")
+        res.setHeader("Cache-Control", "no-cache")
+        res.setHeader("Connection", "keep-alive")
+        res.flushHeaders?.()
+        res.write(": connected\n\n")
+
+        let closed = false
+        const debounceTimers = new Map<string, ReturnType<typeof setTimeout>>()
+        let watcher: fsSync.FSWatcher | undefined
+
+        const cleanup = () => {
+          if (closed) return
+          closed = true
+          clearInterval(heartbeat)
+          for (const timer of debounceTimers.values()) {
+            clearTimeout(timer)
+          }
+          debounceTimers.clear()
+          watcher?.close()
+        }
+
+        const heartbeat = setInterval(() => {
+          if (!closed && !res.writableEnded) {
+            res.write(": keepalive\n\n")
+          }
+        }, 15000)
+
+        try {
+          watcher = fsSync.watch(dir, (_eventType, rawFilename) => {
+            if (closed || !rawFilename) return
+            const filename = String(rawFilename)
+            const isDraft = filename === ".magazine-studio.json"
+            const isImage =
+              !filename.startsWith(".") &&
+              IMAGE_EXTENSIONS.has(path.extname(filename).toLowerCase())
+            if (!isDraft && !isImage) return
+
+            const existingTimer = debounceTimers.get(filename)
+            if (existingTimer !== undefined) {
+              clearTimeout(existingTimer)
+            }
+            const timer = setTimeout(() => {
+              debounceTimers.delete(filename)
+              if (closed || res.writableEnded) return
+
+              if (isDraft) {
+                const lastSave = lastSelfSaveMs.get(dir) ?? 0
+                if (Date.now() - lastSave < 1500) return
+                res.write(
+                  `event: draft-changed\ndata: ${JSON.stringify({ at: Date.now() })}\n\n`,
+                )
+                return
+              }
+
+              const safePath = resolveSafeChildPath(dir, filename)
+              if (!safePath) return
+              void fs
+                .stat(safePath)
+                .then((fileStat) => {
+                  if (closed || res.writableEnded || !fileStat.isFile()) return
+                  res.write(
+                    `event: photo-changed\ndata: ${JSON.stringify({
+                      file: filename,
+                      mtimeMs: Math.round(fileStat.mtimeMs),
+                    })}\n\n`,
+                  )
+                })
+                .catch(() => {
+                  // Ignore vanished/transient files
+                })
+            }, 250)
+            debounceTimers.set(filename, timer)
+          })
+        } catch {
+          // Directory watching unavailable; keep stream open cleanly
+        }
+
+        req.on("close", cleanup)
+        res.on("close", cleanup)
+        return true
+      }
+
+      if (method === "POST" && route === "/__studio/api/open-external") {
+        const body = await readJsonBody(req)
+        if (
+          !isRecord(body) ||
+          typeof body["dir"] !== "string" ||
+          !body["dir"].trim() ||
+          typeof body["file"] !== "string" ||
+          !body["file"].trim() ||
+          (body["action"] !== "affinity" && body["action"] !== "finder")
+        ) {
+          sendJson(res, 400, {
+            error: "Expected { dir, file, action: 'affinity' | 'finder' }.",
+          })
+          return true
+        }
+
+        const dir = path.resolve(expandTilde(body["dir"]))
+        if (!(await isDirectory(dir))) {
+          sendJson(res, 404, { error: `Folder not found: ${dir}` })
+          return true
+        }
+
+        const fullPath = resolveSafeChildPath(dir, body["file"])
+        if (!fullPath) {
+          sendJson(res, 400, { error: "Invalid file path." })
+          return true
+        }
+
+        try {
+          const stat = await fs.stat(fullPath)
+          if (!stat.isFile()) {
+            sendJson(res, 400, { error: "Target path is not a file." })
+            return true
+          }
+        } catch {
+          sendJson(res, 400, { error: `File not found: ${body["file"]}` })
+          return true
+        }
+
+        if (process.platform !== "darwin") {
+          sendJson(res, 501, {
+            error: "External open is supported on macOS.",
+          })
+          return true
+        }
+
+        const action = body["action"]
+        if (action === "finder") {
+          await execFileAsync("open", ["-R", fullPath], { timeout: 10000 })
+          sendJson(res, 200, { ok: true, openedWith: "Finder" })
+          return true
+        }
+
+        for (const appName of AFFINITY_APP_CANDIDATES) {
+          try {
+            await execFileAsync("open", ["-a", appName, fullPath], {
+              timeout: 10000,
+            })
+            sendJson(res, 200, { ok: true, openedWith: appName })
+            return true
+          } catch {
+            // Try next installed Affinity variant
+          }
+        }
+
+        await execFileAsync("open", [fullPath], { timeout: 10000 })
+        sendJson(res, 200, { ok: true, openedWith: "default" })
         return true
       }
 
@@ -1066,11 +1273,13 @@ function studioApiPlugin(rootDir: string): Plugin {
         }
 
         const draftPath = path.join(dir, ".magazine-studio.json")
+        lastSelfSaveMs.set(dir, Date.now())
         await fs.writeFile(
           draftPath,
           `${JSON.stringify(parsed.value, null, 2)}\n`,
           "utf8",
         )
+        lastSelfSaveMs.set(dir, Date.now())
         sendJson(res, 200, { ok: true, savedAt: parsed.value.updatedAt })
         return true
       }
