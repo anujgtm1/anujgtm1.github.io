@@ -3,10 +3,16 @@ import type {
   MagazinePage,
   MagazinePageType,
   MagazinePhoto,
+  PhotoShape,
   StudioPhotoEntry,
   StudioTripBrief,
 } from "../../types/magazine.ts"
-import { assertNever, computePageSlots } from "../../lib/magazine/index.ts"
+import {
+  assertNever,
+  computePageSlots,
+  createPlaceholderPhoto,
+  isPlaceholderPhoto,
+} from "../../lib/magazine/index.ts"
 
 export const MAX_ISSUE_HISTORY = 40 as const
 
@@ -157,19 +163,20 @@ export function studioEntryToMagazinePhoto(entry: StudioPhotoEntry): MagazinePho
 function pickPhotos(
   photos: readonly StudioPhotoEntry[],
   count: number,
+  label = "Photo slot",
+  shape: PhotoShape = "landscape",
 ): readonly MagazinePhoto[] {
   const active = photos.filter((p) => !p.tags.includes("skip"))
   const pool = active.length > 0 ? active : photos
-  const fallback: MagazinePhoto = {
-    src: "",
-    alt: "Placeholder frame",
-    x: 50,
-    y: 50,
-  }
   const result: MagazinePhoto[] = []
   for (let i = 0; i < count; i += 1) {
     const item = pool[i % Math.max(1, pool.length)]
-    result.push(item ? studioEntryToMagazinePhoto(item) : fallback)
+    if (item) {
+      result.push(studioEntryToMagazinePhoto(item))
+    } else {
+      const slotLabel = count > 1 ? `${label} ${i + 1}` : label
+      result.push(createPlaceholderPhoto(slotLabel, shape))
+    }
   }
   return result
 }
@@ -179,11 +186,19 @@ export function createDefaultPageForType(
   photos: readonly StudioPhotoEntry[],
   brief: StudioTripBrief,
 ): MagazinePage {
-  const sample = (n: number) => pickPhotos(photos, n)
+  const sample = (
+    n: number,
+    label = "Photo slot",
+    shape: PhotoShape = "landscape",
+  ) => pickPhotos(photos, n, label, shape)
 
   switch (type) {
     case "cover":
-      return { type: "cover", photo: sample(1)[0], tagline: brief.summary }
+      return {
+        type: "cover",
+        photo: sample(1, "Cover photo", "portrait")[0],
+        tagline: brief.summary,
+      }
     case "contents":
       return { type: "contents", entries: "auto", intro: brief.summary }
     case "story":
@@ -194,39 +209,52 @@ export function createDefaultPageForType(
         body:
           brief.aboutTrip?.body ||
           "Add your narrative here in the page inspector.",
-        photo: sample(1)[0],
+        photo: sample(1, "Story header photo", "landscape")[0],
       }
     case "spread":
-      return { type: "spread", photo: sample(1)[0], title: brief.city }
+      return {
+        type: "spread",
+        photo: sample(1, "Double-page spread photo", "panorama")[0],
+        title: brief.city,
+      }
     case "full-bleed":
-      return { type: "full-bleed", photo: sample(1)[0] }
+      return {
+        type: "full-bleed",
+        photo: sample(1, "Full-bleed photo", "portrait")[0],
+      }
     case "opener":
       return {
         type: "opener",
-        photo: sample(1)[0],
+        photo: sample(1, "Chapter opener photo", "portrait")[0],
         title: brief.city,
         number: "02",
       }
     case "hero": {
-      const p = sample(3)
-      return { type: "hero", main: p[0], photos: [p[1], p[2]] }
+      const main = sample(1, "Hero main photo", "landscape")[0]
+      const detail = sample(2, "Hero detail", "portrait")
+      return { type: "hero", main, photos: [detail[0], detail[1]] }
     }
     case "hero-side": {
-      const p = sample(3)
-      return { type: "hero-side", main: p[0], photos: [p[1], p[2]] }
+      const main = sample(1, "Hero side photo", "portrait")[0]
+      const detail = sample(2, "Hero side detail", "landscape")
+      return { type: "hero-side", main, photos: [detail[0], detail[1]] }
     }
     case "mosaic":
-      return { type: "mosaic", photos: sample(5) }
+      return { type: "mosaic", photos: sample(5, "Mosaic frame", "landscape") }
     case "photo-grid":
-      return { type: "photo-grid", photos: sample(4), cols: 2 }
+      return {
+        type: "photo-grid",
+        photos: sample(4, "Grid frame", "square"),
+        cols: 2,
+      }
     case "framed":
-      return { type: "framed", photo: sample(1)[0] }
+      return { type: "framed", photo: sample(1, "Framed photo", "landscape")[0] }
     case "duo": {
-      const p = sample(2)
+      const p = sample(2, "Duo frame", "portrait")
       return { type: "duo", first: p[0], second: p[1] }
     }
     case "field-notes": {
-      const p = sample(2)
+      const p = sample(2, "Field note photo", "landscape")
       return {
         type: "field-notes",
         title: "Field notes",
@@ -250,7 +278,7 @@ export function createDefaultPageForType(
             : [{ name: "Traveler", best: "First evening walk", worst: "Early flight" }],
       }
     case "loved": {
-      const p = sample(4)
+      const p = sample(4, "Favorite item photo", "square")
       return {
         type: "loved",
         items: p.map((ph, idx) => ({
@@ -296,29 +324,33 @@ export function createDefaultPageForType(
             : [{ label: "Edition", value: `${brief.magazineTitle} ${brief.issue}` }],
       }
     case "back-cover":
-      return { type: "back-cover", photo: sample(1)[0] }
+      return {
+        type: "back-cover",
+        photo: sample(1, "Back cover photo", "portrait")[0],
+      }
     case "blank":
       return { type: "blank" }
     case "strips":
-      return { type: "strips", photos: sample(3) }
+      return { type: "strips", photos: sample(3, "Vertical strip", "tall") }
     case "bands":
-      return { type: "bands", photos: sample(2), sizes: [3, 2] }
+      return { type: "bands", photos: sample(2, "Horizontal band", "panorama"), sizes: [3, 2] }
     case "tiles":
-      return { type: "tiles", photos: sample(4), cols: 2 }
+      return { type: "tiles", photos: sample(4, "Tile frame", "square"), cols: 2 }
     case "inset": {
-      const p = sample(2)
-      return { type: "inset", main: p[0], small: p[1], at: "bottom-right" }
+      const main = sample(1, "Background photo", "portrait")[0]
+      const small = sample(1, "Inset detail", "landscape")[0]
+      return { type: "inset", main, small, at: "bottom-right" }
     }
     case "bordered":
-      return { type: "bordered", photo: sample(1)[0] }
+      return { type: "bordered", photo: sample(1, "Bordered photo", "portrait")[0] }
     case "pair": {
-      const p = sample(2)
+      const p = sample(2, "Pair print", "portrait")
       return { type: "pair", first: p[0], second: p[1] }
     }
     case "scrapbook":
-      return { type: "scrapbook", photos: sample(4) }
+      return { type: "scrapbook", photos: sample(4, "Scrapbook print", "landscape") }
     case "justified":
-      return { type: "justified", photos: sample(4) }
+      return { type: "justified", photos: sample(4, "Justified frame", "landscape") }
     default:
       return assertNever(type, "Unhandled page type in createDefaultPageForType")
   }
@@ -670,6 +702,8 @@ function takePhotosForLayoutSwitch(
   existing: readonly MagazinePhoto[],
   count: number,
   photos: readonly StudioPhotoEntry[],
+  label = "Photo slot",
+  shape: PhotoShape = "landscape",
 ): readonly MagazinePhoto[] {
   const result: MagazinePhoto[] = existing.slice(0, count)
   if (result.length >= count) {
@@ -699,16 +733,15 @@ function takePhotosForLayoutSwitch(
     result.push(studioEntryToMagazinePhoto(entry))
   }
 
-  const placeholder: MagazinePhoto = {
-    src: "",
-    alt: "Placeholder frame",
-    x: 50,
-    y: 50,
-  }
   let cycleIdx = 0
   while (result.length < count) {
     const entry = fallbackPool[cycleIdx % Math.max(1, fallbackPool.length)]
-    result.push(entry ? studioEntryToMagazinePhoto(entry) : placeholder)
+    if (entry) {
+      result.push(studioEntryToMagazinePhoto(entry))
+    } else {
+      const slotLabel = count > 1 ? `${label} ${result.length + 1}` : label
+      result.push(createPlaceholderPhoto(slotLabel, shape))
+    }
     cycleIdx += 1
   }
 
@@ -725,7 +758,7 @@ export function switchPageLayout(
 
   const existingPhotos = getEditablePhotoSlots(page)
     .map((slot) => slot.photo)
-    .filter((photo) => photo.src.trim().length > 0)
+    .filter((photo) => !isPlaceholderPhoto(photo))
 
   const title =
     "title" in page && typeof page.title === "string" && page.title.trim()
@@ -748,14 +781,17 @@ export function switchPageLayout(
       ? page.tagline
       : undefined
 
-  const take = (count: number) =>
-    takePhotosForLayoutSwitch(existingPhotos, count, photos)
+  const take = (
+    count: number,
+    label = "Photo slot",
+    shape: PhotoShape = "landscape",
+  ) => takePhotosForLayoutSwitch(existingPhotos, count, photos, label, shape)
 
   switch (targetType) {
     case "cover":
       return {
         type: "cover",
-        photo: take(1)[0],
+        photo: take(1, "Cover photo", "portrait")[0],
         ...(title ? { title } : {}),
         tagline: tagline ?? brief.summary,
       }
@@ -777,32 +813,32 @@ export function switchPageLayout(
           (brief.aboutTrip?.body?.trim()
             ? brief.aboutTrip.body
             : "Add your narrative here in the page inspector."),
-        photo: take(1)[0],
+        photo: take(1, "Story header photo", "landscape")[0],
       }
     case "spread":
       return {
         type: "spread",
-        photo: take(1)[0],
+        photo: take(1, "Double-page spread photo", "panorama")[0],
         ...(title ? { title } : {}),
         ...(caption ? { caption } : {}),
       }
     case "full-bleed":
       return {
         type: "full-bleed",
-        photo: take(1)[0],
+        photo: take(1, "Full-bleed photo", "portrait")[0],
         ...(title ? { title } : {}),
         ...(caption ? { caption } : {}),
       }
     case "opener":
       return {
         type: "opener",
-        photo: take(1)[0],
+        photo: take(1, "Chapter opener photo", "portrait")[0],
         title: title ?? (brief.city || "Chapter"),
         number: "02",
         ...(kicker ? { kicker } : {}),
       }
     case "hero": {
-      const p = take(3)
+      const p = take(3, "Hero photo", "landscape")
       return {
         type: "hero",
         main: p[0],
@@ -812,7 +848,7 @@ export function switchPageLayout(
       }
     }
     case "hero-side": {
-      const p = take(3)
+      const p = take(3, "Hero side photo", "portrait")
       return {
         type: "hero-side",
         main: p[0],
@@ -822,11 +858,11 @@ export function switchPageLayout(
       }
     }
     case "mosaic":
-      return { type: "mosaic", photos: take(5) }
+      return { type: "mosaic", photos: take(5, "Mosaic frame", "landscape") }
     case "photo-grid":
       return {
         type: "photo-grid",
-        photos: take(Math.max(4, Math.min(6, existingPhotos.length))),
+        photos: take(Math.max(4, Math.min(6, existingPhotos.length)), "Grid frame", "square"),
         cols: 2,
         ...(title ? { title } : {}),
         ...(kicker ? { kicker } : {}),
@@ -834,13 +870,13 @@ export function switchPageLayout(
     case "framed":
       return {
         type: "framed",
-        photo: take(1)[0],
+        photo: take(1, "Framed photo", "landscape")[0],
         ...(title ? { title } : {}),
         ...(kicker ? { kicker } : {}),
         ...(caption ? { caption } : {}),
       }
     case "duo": {
-      const p = take(2)
+      const p = take(2, "Duo frame", "portrait")
       return {
         type: "duo",
         first: p[0],
@@ -850,7 +886,7 @@ export function switchPageLayout(
       }
     }
     case "field-notes": {
-      const p = take(Math.max(2, existingPhotos.length))
+      const p = take(Math.max(2, existingPhotos.length), "Field note photo", "landscape")
       return {
         type: "field-notes",
         title: title ?? "Field notes",
@@ -884,7 +920,7 @@ export function switchPageLayout(
               ],
       }
     case "loved": {
-      const p = take(Math.max(4, existingPhotos.length))
+      const p = take(Math.max(4, existingPhotos.length), "Favorite item photo", "square")
       return {
         type: "loved",
         ...(title ? { title } : {}),
@@ -954,31 +990,31 @@ export function switchPageLayout(
     case "back-cover":
       return {
         type: "back-cover",
-        photo: take(1)[0],
+        photo: take(1, "Back cover photo", "portrait")[0],
         ...(body ? { body } : {}),
       }
     case "blank":
       return { type: "blank" }
     case "strips":
-      return { type: "strips", photos: take(3) }
+      return { type: "strips", photos: take(3, "Vertical strip", "tall") }
     case "bands":
-      return { type: "bands", photos: take(2), sizes: [3, 2] }
+      return { type: "bands", photos: take(2, "Horizontal band", "panorama"), sizes: [3, 2] }
     case "tiles":
-      return { type: "tiles", photos: take(4), cols: 2 }
+      return { type: "tiles", photos: take(4, "Tile frame", "square"), cols: 2 }
     case "inset": {
-      const p = take(2)
+      const p = take(2, "Inset photo", "portrait")
       return { type: "inset", main: p[0], small: p[1], at: "bottom-right" }
     }
     case "bordered":
-      return { type: "bordered", photo: take(1)[0] }
+      return { type: "bordered", photo: take(1, "Bordered photo", "portrait")[0] }
     case "pair": {
-      const p = take(2)
+      const p = take(2, "Pair print", "portrait")
       return { type: "pair", first: p[0], second: p[1] }
     }
     case "scrapbook":
-      return { type: "scrapbook", photos: take(4) }
+      return { type: "scrapbook", photos: take(4, "Scrapbook print", "landscape") }
     case "justified":
-      return { type: "justified", photos: take(4) }
+      return { type: "justified", photos: take(4, "Justified frame", "landscape") }
     default:
       return assertNever(
         targetType,
@@ -1140,4 +1176,32 @@ export function updatePageTextField(
     default:
       return assertNever(page, "Unhandled page type in updatePageTextField")
   }
+}
+
+export function buildStudioTypstPhotoMap(
+  issue: MagazineIssue,
+): Readonly<Record<string, string>> {
+  const map: Record<string, string> = {}
+  const usedNames = new Set<string>()
+  for (const page of issue.pages) {
+    for (const slot of getEditablePhotoSlots(page)) {
+      if (isPlaceholderPhoto(slot.photo)) continue
+      if (slot.photo.src in map) continue
+      const filename = extractNormalizedPhotoFilename(slot.photo.src)
+      if (!filename) continue
+      let target = filename
+      let counter = 2
+      while (usedNames.has(target)) {
+        const dotIdx = filename.lastIndexOf(".")
+        target =
+          dotIdx > 0
+            ? `${filename.slice(0, dotIdx)}-${counter}${filename.slice(dotIdx)}`
+            : `${filename}-${counter}`
+        counter += 1
+      }
+      usedNames.add(target)
+      map[slot.photo.src] = `photos/${target}`
+    }
+  }
+  return map
 }

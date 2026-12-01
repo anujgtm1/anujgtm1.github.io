@@ -13,11 +13,13 @@ import type SharpFactory from "sharp"
 import {
   assertNever,
   classifyPhotoShape,
+  countPlaceholderPhotos,
   createDefaultBrief,
   exportIssueToTypst,
   formatTravelMarkdown,
   generateAutoIssue,
   isLoopbackAddress,
+  isPlaceholderPhoto,
   isSafeChildFilename,
   isValidSlug,
   parseMagazineIssue,
@@ -1302,9 +1304,14 @@ function studioApiPlugin(rootDir: string): Plugin {
           return true
         }
 
+        const fillPlaceholders =
+          typeof body["fillPlaceholders"] === "boolean"
+            ? body["fillPlaceholders"]
+            : undefined
         const issue = generateAutoIssue(
           parsedState.value.photos,
           parsedState.value.brief,
+          fillPlaceholders !== undefined ? { fillPlaceholders } : undefined,
         )
         const warnings = validateMagazineIssue(issue, { printMode: true })
         sendJson(res, 200, { issue, warnings })
@@ -1326,6 +1333,15 @@ function studioApiPlugin(rootDir: string): Plugin {
         const parsedIssue = parseMagazineIssue(body["issue"])
         if (!parsedIssue.ok) {
           sendJson(res, 400, { error: parsedIssue.errors.join("; ") })
+          return true
+        }
+
+        const placeholderCount = countPlaceholderPhotos(parsedIssue.value)
+        if (placeholderCount > 0 && body["allowPlaceholders"] !== true) {
+          sendJson(res, 400, {
+            error: `Cannot publish to live site while ${placeholderCount} placeholder photo slot(s) remain. Replace placeholders first or confirm override.`,
+            placeholderCount,
+          })
           return true
         }
 
@@ -1362,6 +1378,7 @@ function studioApiPlugin(rootDir: string): Plugin {
         const sharpFn = await getSharp()
         const refs = collectPagePhotoRefs(parsedIssue.value.pages)
         for (const ref of refs) {
+          if (isPlaceholderPhoto(ref)) continue
           if (srcToPublicUrl.has(ref.src)) continue
           const filename = resolveFilenameFromPhotoSrc(ref.src)
           if (!filename) continue
@@ -1495,14 +1512,18 @@ function studioApiPlugin(rootDir: string): Plugin {
 
       if (method === "POST" && route === "/__studio/api/export-print") {
         const body = await readJsonBody(req)
-        if (!isRecord(body) || typeof body["dir"] !== "string" || !body["dir"].trim()) {
-          sendJson(res, 400, { error: "Missing 'dir' folder path." })
+        if (!isRecord(body)) {
+          sendJson(res, 400, { error: "Invalid request payload." })
           return true
         }
-        const dir = path.resolve(expandTilde(body["dir"]))
-        if (!(await isDirectory(dir))) {
-          sendJson(res, 404, { error: `Folder not found: ${dir}` })
-          return true
+        const rawDir = typeof body["dir"] === "string" ? body["dir"].trim() : ""
+        let dir: string | null = null
+        if (rawDir) {
+          dir = path.resolve(expandTilde(rawDir))
+          if (!(await isDirectory(dir))) {
+            sendJson(res, 404, { error: `Folder not found: ${dir}` })
+            return true
+          }
         }
         const parsedIssue = parseMagazineIssue(body["issue"])
         if (!parsedIssue.ok) {
@@ -1515,7 +1536,7 @@ function studioApiPlugin(rootDir: string): Plugin {
 
         const outputDir = path.join(rootDir, "print-output", slug)
         const photosDir = path.join(outputDir, "photos")
-        await fs.mkdir(photosDir, { recursive: true })
+        await fs.mkdir(outputDir, { recursive: true })
 
         const toolsDir = path.join(rootDir, "tools", "magazine")
         const toolsTyp = path.join(toolsDir, "magazine.typ")
@@ -1532,13 +1553,20 @@ function studioApiPlugin(rootDir: string): Plugin {
         const photoPathMap: Record<string, string> = {}
         const refs = collectPagePhotoRefs(parsedIssue.value.pages)
         const usedStagedNames = new Set<string>()
+        let photosDirCreated = false
 
         for (const ref of refs) {
+          if (!dir || isPlaceholderPhoto(ref)) continue
           if (ref.src in photoPathMap) continue
           const filename = resolveFilenameFromPhotoSrc(ref.src)
           if (!filename) continue
           const sourcePath = resolveSafeChildPath(dir, filename)
           if (!sourcePath || !(await pathExists(sourcePath))) continue
+
+          if (!photosDirCreated) {
+            await fs.mkdir(photosDir, { recursive: true })
+            photosDirCreated = true
+          }
 
           const ext = path.extname(filename).toLowerCase()
           const stem = sanitizeSlug(path.basename(filename, ext))

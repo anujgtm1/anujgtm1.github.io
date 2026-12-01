@@ -8,16 +8,20 @@ import {
   onCleanup,
   onMount,
 } from "solid-js"
-import type {
-  MagazineIssue,
-  MagazinePage,
-  MagazinePageType,
-  MagazineThemeSpec,
-  PhotoTag,
-  StudioBestWorstEntry,
-  StudioLovedEntry,
-  StudioPhotoEntry,
-  StudioTripBrief,
+import {
+  MAGAZINE_SCHEMA_VERSION,
+  type MagazineIssue,
+  type MagazinePage,
+  type MagazinePageType,
+  type MagazinePhoto,
+  type MagazineThemeSpec,
+  type PhotoShape,
+  type PhotoTag,
+  type StudioBestWorstEntry,
+  type StudioLovedEntry,
+  type StudioPhotoEntry,
+  type StudioProjectState,
+  type StudioTripBrief,
 } from "../../types/magazine"
 import type { TravelRegion } from "../../types/domain"
 import {
@@ -27,7 +31,12 @@ import {
   TRAVEL_REGIONS,
   buildAiArtDirectorPrompt,
   computePageSlots,
+  countPlaceholderPhotos,
+  createDefaultBrief,
+  exportIssueToTypst,
+  generateAutoIssue,
   getLayoutDefinition,
+  isPlaceholderPhoto,
   isTravelRegion,
   resolveMagazineTheme,
   sanitizeSlug,
@@ -39,6 +48,7 @@ import {
   ADDABLE_PAGE_TYPES,
   type IssueHistory,
   buildPhotoUsageMap,
+  buildStudioTypstPhotoMap,
   createDefaultPageForType,
   createIssueHistory,
   extractNormalizedPhotoFilename,
@@ -143,26 +153,65 @@ function registerDialogLightDismissFallback(
   dialog: HTMLDialogElement | undefined,
 ): (() => void) | undefined {
   if (!dialog || "closedBy" in HTMLDialogElement.prototype) return undefined
-  const onClick = (event: MouseEvent) => {
-    if (event.target !== dialog) return
+  let pressedOutside = false
+  const isOutside = (event: PointerEvent): boolean => {
+    if (event.target !== dialog) return false
     const rect = dialog.getBoundingClientRect()
-    const isInside =
-      rect.top <= event.clientY &&
-      event.clientY <= rect.top + rect.height &&
-      rect.left <= event.clientX &&
-      event.clientX <= rect.left + rect.width
-    if (!isInside) {
+    return (
+      event.clientX < rect.left ||
+      event.clientX > rect.right ||
+      event.clientY < rect.top ||
+      event.clientY > rect.bottom
+    )
+  }
+  const onPointerDown = (event: PointerEvent) => {
+    pressedOutside = isOutside(event)
+  }
+  const onPointerUp = (event: PointerEvent) => {
+    if (pressedOutside && isOutside(event)) {
       dialog.close()
     }
+    pressedOutside = false
   }
-  dialog.addEventListener("click", onClick)
-  return () => dialog.removeEventListener("click", onClick)
+  dialog.addEventListener("pointerdown", onPointerDown)
+  dialog.addEventListener("pointerup", onPointerUp)
+  return () => {
+    dialog.removeEventListener("pointerdown", onPointerDown)
+    dialog.removeEventListener("pointerup", onPointerUp)
+  }
+}
+
+function triggerTextDownload(
+  filename: string,
+  content: string,
+  mimeType: string,
+): void {
+  if (typeof document === "undefined" || typeof URL === "undefined") return
+  const blob = new Blob([content], { type: mimeType })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement("a")
+  link.href = url
+  link.download = filename
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+const SHAPE_SHORT_CODE: Readonly<Record<PhotoShape, string>> = {
+  portrait: "PRT",
+  landscape: "LND",
+  square: "SQR",
+  panorama: "PAN",
+  tall: "TLL",
 }
 
 export default function MagazineStudio() {
   const tabBaseId = createUniqueId()
   const focalTitleId = createUniqueId()
   const pickerTitleId = createUniqueId()
+  const previewTitleId = createUniqueId()
+  const publishConfirmTitleId = createUniqueId()
 
   const [dirInput, setDirInput] = createSignal("")
   const [activeDir, setActiveDir] = createSignal("")
@@ -186,6 +235,8 @@ export default function MagazineStudio() {
   const [selectedPageIndex, setSelectedPageIndex] = createSignal(0)
   const [addPageType, setAddPageType] = createSignal<MagazinePageType>("full-bleed")
   const [printSheet, setPrintSheet] = createSignal("letter")
+  const [fillPlaceholders, setFillPlaceholders] = createSignal(true)
+  const [fullScreenPreviewOpen, setFullScreenPreviewOpen] = createSignal(false)
 
   const [saveState, setSaveState] = createSignal<
     "idle" | "dirty" | "saving" | "saved" | "error"
@@ -207,6 +258,8 @@ export default function MagazineStudio() {
   let focalDialogRef: HTMLDialogElement | undefined
   let focalStageRef: HTMLDivElement | undefined
   let pickerDialogRef: HTMLDialogElement | undefined
+  let previewDialogRef: HTMLDialogElement | undefined
+  let publishConfirmDialogRef: HTMLDialogElement | undefined
   let saveTimer: ReturnType<typeof setTimeout> | undefined
   let copyFeedbackTimer: ReturnType<typeof setTimeout> | undefined
 
@@ -249,10 +302,19 @@ export default function MagazineStudio() {
 
     const cleanupFocalFallback = registerDialogLightDismissFallback(focalDialogRef)
     const cleanupPickerFallback = registerDialogLightDismissFallback(pickerDialogRef)
+    const cleanupPreviewFallback = registerDialogLightDismissFallback(previewDialogRef)
+    const cleanupPublishConfirmFallback = registerDialogLightDismissFallback(publishConfirmDialogRef)
 
     const onWindowKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented) return
-      if (focalDialogRef?.open || pickerDialogRef?.open) return
+      if (
+        focalDialogRef?.open ||
+        pickerDialogRef?.open ||
+        previewDialogRef?.open ||
+        publishConfirmDialogRef?.open
+      ) {
+        return
+      }
       const target = event.target
       if (
         target instanceof HTMLElement &&
@@ -353,6 +415,8 @@ export default function MagazineStudio() {
       window.removeEventListener("keydown", onWindowKeyDown)
       cleanupFocalFallback?.()
       cleanupPickerFallback?.()
+      cleanupPreviewFallback?.()
+      cleanupPublishConfirmFallback?.()
     })
   })
 
@@ -620,6 +684,75 @@ export default function MagazineStudio() {
     }
   }
 
+  function handleNewWireframeDraft(): void {
+    if (saveTimer !== undefined) {
+      clearTimeout(saveTimer)
+      saveTimer = undefined
+    }
+    const newBrief = createDefaultBrief("Untitled Trip")
+    const draftIssue = generateAutoIssue([], newBrief, { fillPlaceholders: true })
+    setActiveDir("")
+    setDirInput("")
+    setPhotos([])
+    setSuggestedTheme(newBrief.theme)
+    setBrief(newBrief)
+    setIssue(draftIssue)
+    setIssueHistory(createIssueHistory())
+    setSelectedPageIndex(0)
+    setSelectedPhotoIndex(0)
+    setSaveState("idle")
+    setActiveTab("brief")
+    setToast({
+      kind: "info",
+      title: "Created wireframe draft",
+      detail: `${draftIssue.pages.length} layout slots generated with wireframe placeholders. Type any details in Trip Brief or open Layout & Preview.`,
+    })
+  }
+
+  function openFullScreenPreview(): void {
+    if (!issue()) return
+    setFullScreenPreviewOpen(true)
+    if (previewDialogRef && !previewDialogRef.open) {
+      previewDialogRef.showModal()
+    }
+  }
+
+  function handleDownloadDraftJson(): void {
+    const currentBrief = brief()
+    const currentIssue = issue()
+    if (!currentBrief || !currentIssue) return
+    const state: StudioProjectState = {
+      schemaVersion: MAGAZINE_SCHEMA_VERSION,
+      brief: currentBrief,
+      photos: photos(),
+      issue: currentIssue,
+      updatedAt: new Date().toISOString(),
+    }
+    const slug = sanitizeSlug(currentBrief.slug || currentIssue.slug)
+    triggerTextDownload(
+      `${slug}.magazine-studio.json`,
+      `${JSON.stringify(state, null, 2)}\n`,
+      "application/json; charset=utf-8",
+    )
+    setToast({
+      kind: "info",
+      title: `Downloaded ${slug}.magazine-studio.json`,
+    })
+  }
+
+  function handleDownloadTypst(): void {
+    const currentIssue = issue()
+    if (!currentIssue) return
+    const slug = sanitizeSlug(currentIssue.slug)
+    const photoPathMap = buildStudioTypstPhotoMap(currentIssue)
+    const typst = exportIssueToTypst(currentIssue, { photoPathMap })
+    triggerTextDownload(`${slug}.typ`, typst, "text/plain; charset=utf-8")
+    setToast({
+      kind: "info",
+      title: `Downloaded ${slug}.typ`,
+    })
+  }
+
   async function handleAutoLayout(): Promise<void> {
     const currentBrief = brief()
     if (!currentBrief) return
@@ -631,6 +764,7 @@ export default function MagazineStudio() {
       }>("/__studio/api/auto-layout", {
         photos: photos(),
         brief: currentBrief,
+        fillPlaceholders: fillPlaceholders(),
       })
       recordIssueSnapshot()
       setIssue(res.issue)
@@ -655,11 +789,26 @@ export default function MagazineStudio() {
     }
   }
 
-  async function handlePublish(): Promise<void> {
+  async function handlePublish(allowPlaceholders = false): Promise<void> {
     const dir = activeDir()
     const currentBrief = brief()
     const currentIssue = issue()
-    if (!dir || !currentBrief || !currentIssue) return
+    if (!currentBrief || !currentIssue) return
+    if (!dir) {
+      setToast({
+        kind: "error",
+        title: "Photo folder required to publish",
+        detail:
+          "Connect a local photo folder and replace wireframe placeholders before publishing to the live site.",
+      })
+      return
+    }
+    if (placeholderCount() > 0 && !allowPlaceholders) {
+      if (publishConfirmDialogRef && !publishConfirmDialogRef.open) {
+        publishConfirmDialogRef.showModal()
+      }
+      return
+    }
     await saveDraftNow(true)
     setBusyAction("publish")
     try {
@@ -671,6 +820,7 @@ export default function MagazineStudio() {
         dir,
         brief: currentBrief,
         issue: currentIssue,
+        ...(allowPlaceholders ? { allowPlaceholders: true } : {}),
       })
       setToast({
         kind: "published",
@@ -692,8 +842,10 @@ export default function MagazineStudio() {
   async function handleExportPrint(): Promise<void> {
     const dir = activeDir()
     const currentIssue = issue()
-    if (!dir || !currentIssue) return
-    await saveDraftNow(true)
+    if (!currentIssue) return
+    if (dir) {
+      await saveDraftNow(true)
+    }
     setBusyAction("print")
     try {
       const res = await postJson<{
@@ -857,6 +1009,16 @@ export default function MagazineStudio() {
   const pageSlots = createMemo(() => {
     const current = issue()
     return current ? computePageSlots(current.pages) : []
+  })
+
+  const totalPrintPages = createMemo(() => {
+    const slots = pageSlots()
+    return slots[slots.length - 1]?.endPage ?? 0
+  })
+
+  const placeholderCount = createMemo(() => {
+    const current = issue()
+    return current ? countPlaceholderPhotos(current) : 0
   })
 
   const issueWarnings = createMemo(() => {
@@ -1037,8 +1199,9 @@ export default function MagazineStudio() {
     slotKey: string,
     slotLabel: string,
     currentSrc: string,
+    overridePageIndex?: number,
   ) {
-    const pageIndex = selectedPageIndex()
+    const pageIndex = overridePageIndex ?? selectedPageIndex()
     const currentFilename = extractNormalizedPhotoFilename(currentSrc)
     setPickerTarget({ pageIndex, slotKey, slotLabel, currentFilename })
     setPickerFilter("all")
@@ -1046,6 +1209,23 @@ export default function MagazineStudio() {
     if (pickerDialogRef && !pickerDialogRef.open) {
       pickerDialogRef.showModal()
     }
+  }
+
+  function handleReaderPlaceholderSlotClick(info: {
+    readonly pageIndex: number
+    readonly slotIndex: number
+    readonly photo: MagazinePhoto
+  }): boolean {
+    if (photos().length === 0) return false
+    const current = issue()
+    const page = current?.pages[info.pageIndex]
+    if (!page) return false
+    const slots = getEditablePhotoSlots(page)
+    const slot = slots[info.slotIndex]
+    if (!slot) return false
+    setSelectedPageIndex(info.pageIndex)
+    openPhotoPicker(slot.key, slot.label, slot.photo.src, info.pageIndex)
+    return true
   }
 
   function applyPickerPhoto(entry: StudioPhotoEntry) {
@@ -1108,6 +1288,22 @@ export default function MagazineStudio() {
             <button
               type="button"
               class="studio-btn"
+              disabled={busyAction() !== null}
+              onClick={handleNewWireframeDraft}
+            >
+              New Wireframe Draft
+            </button>
+            <button
+              type="button"
+              class="studio-btn"
+              disabled={!issue() || busyAction() !== null}
+              onClick={openFullScreenPreview}
+            >
+              Full-Screen Preview
+            </button>
+            <button
+              type="button"
+              class="studio-btn"
               disabled={!activeDir() || busyAction() !== null}
               onClick={() => void saveDraftNow(false)}
             >
@@ -1120,6 +1316,22 @@ export default function MagazineStudio() {
               onClick={() => void handleReloadDraft()}
             >
               {busyAction() === "reload" ? "Reloading…" : "Reload Draft"}
+            </button>
+            <button
+              type="button"
+              class="studio-btn"
+              disabled={!brief() || !issue() || busyAction() !== null}
+              onClick={handleDownloadDraftJson}
+            >
+              Download Draft JSON
+            </button>
+            <button
+              type="button"
+              class="studio-btn"
+              disabled={!issue() || busyAction() !== null}
+              onClick={handleDownloadTypst}
+            >
+              Download Typst (.typ)
             </button>
             <button
               type="button"
@@ -1269,16 +1481,26 @@ export default function MagazineStudio() {
       <Show
         when={brief() !== null}
         fallback={
-          <section class="studio-panel p-8 text-center space-y-3">
+          <section class="studio-panel p-8 text-center space-y-4">
             <p class="editorial-kicker">Getting Started</p>
             <h2 class="font-serif text-xl text-ink">
-              Select a local folder of trip photos to begin
+              Select a local folder of trip photos or start a Wireframe Draft
             </h2>
             <p class="text-sm text-ink-muted max-w-xl mx-auto">
-              Point Studio at any folder of JPEG, PNG, WebP, or HEIC photos. If{" "}
-              <code>notes.txt</code> or <code>trip.md</code> is present, captions,
-              tags, and brief details load automatically.
+              Point Studio at any folder of JPEG, PNG, WebP, or HEIC photos — or
+              spin up a complete placeholder-filled magazine immediately with zero
+              photos and drop real photos in later.
             </p>
+            <div class="flex flex-wrap items-center justify-center gap-3 pt-1">
+              <button
+                type="button"
+                class="studio-btn studio-btn--primary"
+                disabled={busyAction() !== null}
+                onClick={handleNewWireframeDraft}
+              >
+                New Wireframe Draft
+              </button>
+            </div>
             <p class="font-mono text-xs text-ink-muted">
               Typst print engine:{" "}
               {typstAvailable()
@@ -1314,6 +1536,40 @@ export default function MagazineStudio() {
           aria-labelledby={`${tabBaseId}-tab-curate`}
           hidden={activeTab() !== "curate"}
         >
+          <Show
+            when={photos().length > 0}
+            fallback={
+              <div class="pt-2">
+                <section class="studio-panel p-8 text-center space-y-3">
+                  <p class="editorial-kicker">Wireframe Draft Mode</p>
+                  <h2 class="font-serif text-xl text-ink">
+                    No photo folder connected yet
+                  </h2>
+                  <p class="text-sm text-ink-muted max-w-xl mx-auto">
+                    Wireframe Draft Mode — no photo folder connected yet. Paste
+                    a folder path above anytime to match real photos into your
+                    draft, or jump to Trip Brief / Layout &amp; Preview.
+                  </p>
+                  <div class="flex flex-wrap items-center justify-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      class="studio-btn"
+                      onClick={() => setActiveTab("brief")}
+                    >
+                      2. Trip Brief →
+                    </button>
+                    <button
+                      type="button"
+                      class="studio-btn studio-btn--primary"
+                      onClick={() => setActiveTab("layout")}
+                    >
+                      3. Layout &amp; Preview →
+                    </button>
+                  </div>
+                </section>
+              </div>
+            }
+          >
           <div class="space-y-4 pt-2">
             <div class="flex flex-wrap items-center justify-between gap-3">
               <div class="filter-pill-row">
@@ -1480,6 +1736,7 @@ export default function MagazineStudio() {
               </For>
             </div>
           </div>
+          </Show>
         </div>
 
         {/* TAB 2: TRIP BRIEF */}
@@ -1498,6 +1755,38 @@ export default function MagazineStudio() {
 
               return (
                 <div class="space-y-6 pt-2">
+                  {/* Live Draft Banner */}
+                  <Show when={issue()}>
+                    <section class="studio-panel p-4 flex flex-wrap items-center justify-between gap-3">
+                      <div class="flex flex-wrap items-center gap-2.5 text-xs font-mono">
+                        <span class="text-ink font-semibold">
+                          Live Draft: {pageSlots().length} layout slots ({totalPrintPages()} print pages)
+                        </span>
+                        <Show when={placeholderCount() > 0}>
+                          <span class="studio-placeholder-badge">
+                            {placeholderCount()} placeholder slot{placeholderCount() === 1 ? "" : "s"} remaining
+                          </span>
+                        </Show>
+                      </div>
+                      <div class="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          class="studio-btn !min-block-size-0 !py-1.5 text-xs"
+                          onClick={openFullScreenPreview}
+                        >
+                          Full-Screen Preview
+                        </button>
+                        <button
+                          type="button"
+                          class="studio-btn studio-btn--primary !min-block-size-0 !py-1.5 text-xs"
+                          onClick={() => setActiveTab("layout")}
+                        >
+                          Open Layout &amp; Preview →
+                        </button>
+                      </div>
+                    </section>
+                  </Show>
+
                   {/* Core Metadata */}
                   <section class="studio-panel p-5 space-y-4">
                     <h2 class="font-serif text-lg font-medium text-ink">
@@ -2291,6 +2580,16 @@ export default function MagazineStudio() {
             {/* Left Sidebar */}
             <aside class="studio-panel p-4 space-y-4">
               <div class="flex flex-col gap-2">
+                <label class="studio-switch-label">
+                  <span>Fill empty slots with wireframe placeholders</span>
+                  <input
+                    type="checkbox"
+                    switch
+                    class="studio-switch-input"
+                    checked={fillPlaceholders()}
+                    onChange={(e) => setFillPlaceholders(e.currentTarget.checked)}
+                  />
+                </label>
                 <button
                   type="button"
                   class="studio-btn studio-btn--primary w-full"
@@ -2299,8 +2598,24 @@ export default function MagazineStudio() {
                 >
                   {busyAction() === "layout"
                     ? "Generating Layout…"
-                    : "Auto-Layout Issue"}
+                    : fillPlaceholders()
+                      ? "Auto-Layout Draft"
+                      : "Auto-Layout Issue"}
                 </button>
+                <button
+                  type="button"
+                  class="studio-btn w-full"
+                  disabled={!issue() || busyAction() !== null}
+                  onClick={openFullScreenPreview}
+                >
+                  Full-Screen Preview
+                </button>
+                <Show when={placeholderCount() > 0}>
+                  <span class="studio-placeholder-badge justify-center">
+                    {placeholderCount()} placeholder slot
+                    {placeholderCount() === 1 ? "" : "s"} remaining
+                  </span>
+                </Show>
                 <div class="grid grid-cols-2 gap-2">
                   <button
                     type="button"
@@ -2605,18 +2920,36 @@ export default function MagazineStudio() {
                               }
                               const thumbSrc = () =>
                                 matchedEntry()?.thumbUrl ?? slot.photo.src
+                              const isSlotPlaceholder = () =>
+                                isPlaceholderPhoto(slot.photo) || !thumbSrc()
+                              const shapeCode = () =>
+                                SHAPE_SHORT_CODE[
+                                  slot.photo.placeholderShape ?? "landscape"
+                                ]
 
                               return (
                                 <div class="studio-slot-row">
-                                  <img
-                                    src={thumbSrc()}
-                                    alt={slot.photo.alt || slot.label}
-                                    class="studio-slot-thumb"
-                                    style={{
-                                      "object-position": `${slot.photo.x ?? 50}% ${slot.photo.y ?? 50}%`,
-                                    }}
-                                    loading="lazy"
-                                  />
+                                  <Show
+                                    when={!isSlotPlaceholder()}
+                                    fallback={
+                                      <div
+                                        class="studio-slot-thumb-placeholder"
+                                        aria-hidden="true"
+                                      >
+                                        {shapeCode()}
+                                      </div>
+                                    }
+                                  >
+                                    <img
+                                      src={thumbSrc()}
+                                      alt={slot.photo.alt || slot.label}
+                                      class="studio-slot-thumb"
+                                      style={{
+                                        "object-position": `${slot.photo.x ?? 50}% ${slot.photo.y ?? 50}%`,
+                                      }}
+                                      loading="lazy"
+                                    />
+                                  </Show>
                                   <div class="min-w-0 space-y-1">
                                     <div class="flex items-center justify-between gap-1 text-xs">
                                       <span class="font-mono text-ink-muted">
@@ -2624,9 +2957,15 @@ export default function MagazineStudio() {
                                       </span>
                                       <span
                                         class="font-mono text-[11px] text-ink truncate"
-                                        title={currentFilename() ?? slot.photo.src}
+                                        title={
+                                          currentFilename() ??
+                                          slot.photo.placeholderLabel ??
+                                          slot.photo.src
+                                        }
                                       >
-                                        {currentFilename() ?? "Unassigned"}
+                                        {currentFilename() ??
+                                          slot.photo.placeholderLabel ??
+                                          "Wireframe slot"}
                                       </span>
                                     </div>
                                     <div class="flex items-center gap-1.5">
@@ -2643,7 +2982,7 @@ export default function MagazineStudio() {
                                       >
                                         Choose Photo…
                                       </button>
-                                      <Show when={currentFilename()}>
+                                      <Show when={!isSlotPlaceholder() && currentFilename()}>
                                         {(name) => (
                                           <button
                                             type="button"
@@ -2692,6 +3031,7 @@ export default function MagazineStudio() {
                     embedded={true}
                     activePageIndex={selectedPageIndex()}
                     onActivePageChange={setSelectedPageIndex}
+                    onPlaceholderSlotClick={handleReaderPlaceholderSlotClick}
                   />
                 )}
               </Show>
@@ -3022,7 +3362,9 @@ export default function MagazineStudio() {
                     when={pickerCandidates().length > 0}
                     fallback={
                       <p class="text-sm text-ink-muted py-6 text-center">
-                        No matching photos for the current filter.
+                        {photos().length === 0
+                          ? "No photo folder connected yet. Paste a local photo folder path in the top bar and click Scan Folder to pick real photos."
+                          : "No matching photos for the current filter."}
                       </p>
                     }
                   >
@@ -3091,6 +3433,95 @@ export default function MagazineStudio() {
             )
           }}
         </Show>
+      </dialog>
+
+      {/* Native <dialog closedby="any"> Full-Screen Draft Reader Preview */}
+      <dialog
+        ref={previewDialogRef}
+        closedby="any"
+        class="studio-preview-dialog"
+        aria-labelledby={previewTitleId}
+        onClose={() => setFullScreenPreviewOpen(false)}
+      >
+        <div class="flex flex-col h-full min-h-0">
+          <div class="flex flex-wrap items-center justify-between gap-3 px-5 py-3 border-b border-border bg-surface-elevated">
+            <div class="flex flex-wrap items-center gap-3">
+              <h1
+                id={previewTitleId}
+                class="font-serif text-lg font-medium text-ink"
+              >
+                {issue()?.tripTitle ?? "Draft"} — Draft Preview
+              </h1>
+              <Show when={placeholderCount() > 0}>
+                <span class="studio-placeholder-badge">
+                  {placeholderCount()} placeholder slot
+                  {placeholderCount() === 1 ? "" : "s"} remaining
+                </span>
+              </Show>
+            </div>
+            <form method="dialog">
+              <button type="submit" autofocus class="studio-btn">
+                Close Preview
+              </button>
+            </form>
+          </div>
+          <div class="studio-preview-dialog-body">
+            <Show when={fullScreenPreviewOpen() && issue()}>
+              {(resolved) => (
+                <MagazineReader
+                  issue={resolved()}
+                  initialMode="spread"
+                  activePageIndex={selectedPageIndex()}
+                  onActivePageChange={setSelectedPageIndex}
+                />
+              )}
+            </Show>
+          </div>
+        </div>
+      </dialog>
+
+      {/* Native <dialog closedby="any"> Publish with Placeholders Confirmation */}
+      <dialog
+        ref={publishConfirmDialogRef}
+        closedby="any"
+        class="studio-confirm-dialog"
+        aria-labelledby={publishConfirmTitleId}
+      >
+        <div class="p-6 space-y-4">
+          <h1
+            id={publishConfirmTitleId}
+            class="font-serif text-xl font-medium text-ink"
+          >
+            Publish with wireframe placeholders?
+          </h1>
+          <p class="text-sm text-ink-muted">
+            {placeholderCount()} placeholder photo slot
+            {placeholderCount() === 1 ? "" : "s"} remain in this issue. Are you
+            sure you want to publish a draft containing wireframe placeholders to
+            the live site?
+          </p>
+          <div class="flex flex-wrap items-center justify-end gap-2 pt-2">
+            <button
+              type="button"
+              class="studio-btn"
+              onClick={() => {
+                publishConfirmDialogRef?.close()
+                void handlePublish(true)
+              }}
+            >
+              Publish with Placeholders
+            </button>
+            <form method="dialog">
+              <button
+                type="submit"
+                autofocus
+                class="studio-btn studio-btn--primary"
+              >
+                Keep Editing (Cancel)
+              </button>
+            </form>
+          </div>
+        </div>
       </dialog>
     </div>
   )
