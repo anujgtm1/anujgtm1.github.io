@@ -10,6 +10,7 @@ import {
   type StudioTripBrief,
 } from "../../src/types/magazine.ts"
 import {
+  AUTO_LAYOUT_VARIATIONS,
   LAYOUT_REGISTRY,
   MAGAZINE_PAGE_TYPES,
   MAGAZINE_THEME_NAMES,
@@ -27,6 +28,7 @@ import {
   formatTypstPhoto,
   generateAutoIssue,
   isPlaceholderPhoto,
+  normalizeAutoLayoutVariation,
   parseMagazineIssue,
   resolveMagazineTheme,
   validateMagazineIssue,
@@ -1585,4 +1587,182 @@ test("exportIssueToTypst emits none for placeholder photos and valid Typst for f
   assert.ok(typst.includes("#cover(none,"))
   assert.ok(typst.includes("#back-cover(none)"))
   assert.ok(typst.includes("[Draft:"))
+})
+
+test("generateAutoIssue pacing variations 0..3 produce distinct valid multiple-of-4 drafts for wireframe and real photos", () => {
+  assert.equal(AUTO_LAYOUT_VARIATIONS.length, 4)
+  assert.equal(normalizeAutoLayoutVariation(undefined), 0)
+  assert.equal(normalizeAutoLayoutVariation(4), 0)
+  assert.equal(normalizeAutoLayoutVariation(-1), 3)
+
+  const brief: StudioTripBrief = {
+    slug: "kyoto-pacing",
+    magazineTitle: "Wander",
+    issue: "No. 14",
+    tripTitle: "Kyoto Autumn",
+    date: "November 2026",
+    city: "Kyoto",
+    country: "Japan",
+    region: "Asia",
+    stampCode: "KYO",
+    lat: 35.0116,
+    lng: 135.7681,
+    summary: "Temple gardens and evening alleys.",
+    targetPages: 16,
+    theme: { kind: "named", name: "olive" },
+    routeStops: [],
+    numbers: [],
+  }
+
+  // 1. 0-photo wireframe drafts across variations 0..3
+  const defaultDraft = generateAutoIssue([], brief, { fillPlaceholders: true })
+  const variationDrafts = ([0, 1, 2, 3] as const).map((variation) =>
+    generateAutoIssue([], brief, { fillPlaceholders: true, variation }),
+  )
+
+  assert.deepEqual(defaultDraft, variationDrafts[0])
+
+  const sequences = variationDrafts.map((issue) =>
+    issue.pages.map((p) => p.type).join(","),
+  )
+  assert.equal(
+    new Set(sequences).size,
+    4,
+    `Expected 4 distinct wireframe layout sequences, got: ${sequences.join(" | ")}`,
+  )
+
+  // Wrap-around determinism
+  assert.deepEqual(
+    generateAutoIssue([], brief, { fillPlaceholders: true, variation: 4 }),
+    variationDrafts[0],
+  )
+  assert.deepEqual(
+    generateAutoIssue([], brief, { fillPlaceholders: true, variation: -1 }),
+    variationDrafts[3],
+  )
+
+  for (const draftIssue of variationDrafts) {
+    assert.equal(parseMagazineIssue(draftIssue).ok, true)
+    assert.equal(draftIssue.pages[0]?.type, "cover")
+    assert.equal(draftIssue.pages[draftIssue.pages.length - 1]?.type, "back-cover")
+    const slots = computePageSlots(draftIssue.pages)
+    const totalPrint = slots[slots.length - 1]?.endPage ?? 0
+    assert.equal(totalPrint % 4, 0)
+    assert.ok(totalPrint >= 16)
+    const warnings = validateMagazineIssue(draftIssue, { printMode: true })
+    const nonPlaceholder = warnings.filter((w) => w.code !== "placeholder-slot")
+    assert.deepEqual(nonPlaceholder, [])
+  }
+
+  // 2. Real-photo folder across variations 0..3
+  const realPhotos: readonly StudioPhotoEntry[] = [
+    {
+      filename: "00-skip.jpg",
+      previewUrl: "/photos/00-skip.jpg",
+      thumbUrl: "/photos/00-skip-t.jpg",
+      width: 1600,
+      height: 1200,
+      ratio: 1.33,
+      shape: "landscape",
+      focalPoint: { x: 50, y: 50 },
+      topCalm: true,
+      bottomCalm: true,
+      averageColor: "#777777",
+      tags: ["skip"],
+    },
+    {
+      filename: "01-cover.jpg",
+      previewUrl: "/photos/01-cover.jpg",
+      thumbUrl: "/photos/01-cover-t.jpg",
+      width: 1200,
+      height: 1600,
+      ratio: 0.75,
+      shape: "portrait",
+      focalPoint: { x: 50, y: 40 },
+      topCalm: true,
+      bottomCalm: false,
+      averageColor: "#445533",
+      taken: "2026-11-01T08:00:00Z",
+      tags: ["cover", "fav"],
+      place: "Arashiyama",
+    },
+    {
+      filename: "02-spread.jpg",
+      previewUrl: "/photos/02-spread.jpg",
+      thumbUrl: "/photos/02-spread-t.jpg",
+      width: 2400,
+      height: 1200,
+      ratio: 2.0,
+      shape: "panorama",
+      focalPoint: { x: 50, y: 50 },
+      topCalm: true,
+      bottomCalm: true,
+      averageColor: "#556644",
+      taken: "2026-11-01T11:00:00Z",
+      tags: ["spread", "fav"],
+      place: "Kamo River",
+    },
+    ...Array.from({ length: 14 }, (_, idx): StudioPhotoEntry => {
+      const shapes: readonly ("portrait" | "landscape" | "square")[] = [
+        "portrait",
+        "landscape",
+        "square",
+      ]
+      const shape = shapes[idx % shapes.length]
+      return {
+        filename: `img-${String(idx + 3).padStart(2, "0")}.jpg`,
+        previewUrl: `/photos/img-${String(idx + 3).padStart(2, "0")}.jpg`,
+        thumbUrl: `/photos/img-${String(idx + 3).padStart(2, "0")}-t.jpg`,
+        width: shape === "portrait" ? 1200 : shape === "square" ? 1200 : 1600,
+        height: shape === "portrait" ? 1600 : 1200,
+        ratio: shape === "portrait" ? 0.75 : shape === "square" ? 1 : 1.33,
+        shape,
+        focalPoint: { x: 50, y: 50 },
+        topCalm: idx % 2 === 0,
+        bottomCalm: idx % 2 === 1,
+        averageColor: "#667755",
+        taken: `2026-11-02T${String(8 + idx).padStart(2, "0")}:00:00Z`,
+        tags: idx === 1 ? ["fav"] : idx % 3 === 0 ? ["food"] : [],
+        place: `Stop ${idx + 1}`,
+      }
+    }),
+    {
+      filename: "99-back.jpg",
+      previewUrl: "/photos/99-back.jpg",
+      thumbUrl: "/photos/99-back-t.jpg",
+      width: 1200,
+      height: 1600,
+      ratio: 0.75,
+      shape: "portrait",
+      focalPoint: { x: 50, y: 50 },
+      topCalm: false,
+      bottomCalm: true,
+      averageColor: "#334422",
+      taken: "2026-11-05T19:00:00Z",
+      tags: ["back"],
+    },
+  ]
+
+  const realIssues = ([0, 1, 2, 3] as const).map((variation) =>
+    generateAutoIssue(realPhotos, brief, { fillPlaceholders: false, variation }),
+  )
+  const realSequences = realIssues.map((issue) =>
+    issue.pages.map((p) => p.type).join(","),
+  )
+  assert.equal(
+    new Set(realSequences).size,
+    4,
+    `Expected 4 distinct real-photo layout sequences, got: ${realSequences.join(" | ")}`,
+  )
+
+  for (const issue of realIssues) {
+    assert.equal(parseMagazineIssue(issue).ok, true)
+    assert.equal(issue.pages[0]?.type, "cover")
+    assert.equal(issue.pages[issue.pages.length - 1]?.type, "back-cover")
+    const serialized = JSON.stringify(issue)
+    assert.equal(serialized.includes("00-skip.jpg"), false)
+    assert.equal(serialized.includes("/photos/img-04.jpg"), true)
+    const warnings = validateMagazineIssue(issue, { printMode: true })
+    assert.deepEqual(warnings, [])
+  }
 })

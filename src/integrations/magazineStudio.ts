@@ -1308,10 +1308,17 @@ function studioApiPlugin(rootDir: string): Plugin {
           typeof body["fillPlaceholders"] === "boolean"
             ? body["fillPlaceholders"]
             : undefined
+        const variation =
+          typeof body["variation"] === "number" && Number.isFinite(body["variation"])
+            ? body["variation"]
+            : undefined
         const issue = generateAutoIssue(
           parsedState.value.photos,
           parsedState.value.brief,
-          fillPlaceholders !== undefined ? { fillPlaceholders } : undefined,
+          {
+            ...(fillPlaceholders !== undefined ? { fillPlaceholders } : {}),
+            ...(variation !== undefined ? { variation } : {}),
+          },
         )
         const warnings = validateMagazineIssue(issue, { printMode: true })
         sendJson(res, 200, { issue, warnings })

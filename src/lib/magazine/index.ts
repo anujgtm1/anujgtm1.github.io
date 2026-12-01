@@ -1,9 +1,15 @@
 export {
+  AUTO_LAYOUT_VARIATIONS,
   createPlaceholderPhoto,
   fillDraftPlaceholders,
   generateAutoIssue,
+  normalizeAutoLayoutVariation,
 } from "./autoLayout.ts"
-export type { AutoIssueOptions } from "./autoLayout.ts"
+export type {
+  AutoIssueOptions,
+  AutoLayoutVariationId,
+  AutoLayoutVariationPreset,
+} from "./autoLayout.ts"
 export {
   assertNever,
   getLayoutDefinition,

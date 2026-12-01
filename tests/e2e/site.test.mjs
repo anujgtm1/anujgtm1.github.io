@@ -1030,6 +1030,33 @@ test("Magazine Studio dev server and API workflow scan, thumbnail, auto-layout, 
       "Wireframe issue must report placeholder-slot informational warning",
     )
 
+    // Pacing variation 1 via /__studio/api/auto-layout produces a distinct valid 12-page wireframe issue
+    const variationLayoutRes = await fetchJson(
+      `${devBaseUrl}/__studio/api/auto-layout`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          photos: [],
+          brief: partialBrief,
+          fillPlaceholders: true,
+          variation: 1,
+        }),
+      },
+    )
+    assert.equal(variationLayoutRes.status, 200)
+    const variationIssue = variationLayoutRes.data.issue
+    assert.equal(parseMagazineIssue(variationIssue).ok, true)
+    assert.notEqual(
+      variationIssue.pages.map((p) => p.type).join(","),
+      wireframeIssue.pages.map((p) => p.type).join(","),
+      "Auto-layout variation 1 must differ from default variation 0",
+    )
+    const variationErrors = variationLayoutRes.data.warnings.filter(
+      (w) => w.severity === "error",
+    )
+    assert.deepEqual(variationErrors, [])
+
     // Folderless export-print (dir: "") writes .typ with `none` slots and compiles PDFs if Typst is installed
     const wireframePrintRes = await fetchJson(
       `${devBaseUrl}/__studio/api/export-print`,

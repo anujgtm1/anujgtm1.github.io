@@ -2,6 +2,7 @@ import {
   MAGAZINE_SCHEMA_VERSION,
   type BestWorstPerson,
   type ColophonCredit,
+  type CornerPosition,
   type FieldNoteItem,
   type GlanceFact,
   type LovedItem,
@@ -23,8 +24,54 @@ import {
 import { computePageSlots } from "./pagination.ts"
 import { isPlaceholderPhoto } from "./schema.ts"
 
+export type AutoLayoutVariationId = 0 | 1 | 2 | 3
+
+export type AutoLayoutVariationPreset = {
+  readonly id: AutoLayoutVariationId
+  readonly name: string
+  readonly description: string
+}
+
+export const AUTO_LAYOUT_VARIATIONS: readonly AutoLayoutVariationPreset[] = [
+  {
+    id: 0,
+    name: "Classic Editorial",
+    description: "Balanced hero, mosaic, duo, framed, and inset rhythm.",
+  },
+  {
+    id: 1,
+    name: "Bold Full-Bleed",
+    description: "Full-bleed, strips, bands, hero-side, and quote accents.",
+  },
+  {
+    id: 2,
+    name: "Quiet Gallery",
+    description: "Framed, bordered, pair, duo, and justified breathers.",
+  },
+  {
+    id: 3,
+    name: "Playful Collage",
+    description: "Mosaic, scrapbook, tiles, photo-grid, field-notes, and inset.",
+  },
+] as const
+
+export function normalizeAutoLayoutVariation(
+  variation?: number,
+): AutoLayoutVariationId {
+  const safe =
+    typeof variation === "number" && Number.isFinite(variation)
+      ? Math.trunc(variation)
+      : 0
+  const mod = ((safe % 4) + 4) % 4
+  if (mod === 1) return 1
+  if (mod === 2) return 2
+  if (mod === 3) return 3
+  return 0
+}
+
 export type AutoIssueOptions = {
   readonly fillPlaceholders?: boolean
+  readonly variation?: number
 }
 
 const PLACEHOLDER_DIMENSIONS: Readonly<
@@ -197,11 +244,395 @@ class PhotoPool {
   }
 }
 
+type StaggerMode = "recto" | "verso" | "always" | "never"
+
+type VariationConfig = {
+  readonly lightOrMediumPalette: readonly MagazinePageType[]
+  readonly fromLightPalette: readonly MagazinePageType[]
+  readonly fromMediumPalette: readonly MagazinePageType[]
+  readonly avoidHeavyOrder: readonly MagazinePageType[]
+  readonly allowHeavyOrder: readonly MagazinePageType[]
+  readonly favHeavyPriority: readonly ("opener" | "full-bleed")[]
+  readonly preferBreatherBeforeSpread: readonly MagazinePageType[]
+  readonly invertFlip: boolean
+  readonly staggerMode: StaggerMode
+  readonly insetCorner: CornerPosition
+  readonly bandSizes: readonly [number, number]
+  readonly heroAtBottom: boolean
+  readonly deferSpreadInPadding: boolean
+  readonly preferCollageBeforeSpread: boolean
+  readonly includeDraftQuote: boolean
+  readonly denseTiles: boolean
+}
+
+const CLASSIC_LIGHT_OR_MEDIUM_PALETTE: readonly MagazinePageType[] = [
+  "framed",
+  "hero",
+  "duo",
+  "hero-side",
+  "mosaic",
+  "field-notes",
+  "pair",
+  "photo-grid",
+  "justified",
+  "bordered",
+  "scrapbook",
+]
+
+const CLASSIC_FROM_LIGHT_PALETTE: readonly MagazinePageType[] = [
+  "opener",
+  "full-bleed",
+  "inset",
+  "bands",
+  "strips",
+  "tiles",
+  "hero",
+  "hero-side",
+  "mosaic",
+  "photo-grid",
+  "duo",
+  "pair",
+  "field-notes",
+  "justified",
+  "bordered",
+  "framed",
+  "scrapbook",
+]
+
+const CLASSIC_FROM_MEDIUM_PALETTE: readonly MagazinePageType[] = [
+  "duo",
+  "opener",
+  "full-bleed",
+  "framed",
+  "field-notes",
+  "pair",
+  "justified",
+  "inset",
+  "bands",
+  "strips",
+  "tiles",
+  "hero",
+  "hero-side",
+  "mosaic",
+  "photo-grid",
+  "bordered",
+  "scrapbook",
+]
+
+const VARIATION_CONFIGS: Readonly<
+  Record<AutoLayoutVariationId, VariationConfig>
+> = {
+  0: {
+    lightOrMediumPalette: CLASSIC_LIGHT_OR_MEDIUM_PALETTE,
+    fromLightPalette: CLASSIC_FROM_LIGHT_PALETTE,
+    fromMediumPalette: CLASSIC_FROM_MEDIUM_PALETTE,
+    avoidHeavyOrder: [
+      "mosaic",
+      "hero-side",
+      "hero",
+      "duo",
+      "pair",
+      "justified",
+      "framed",
+      "bordered",
+    ],
+    allowHeavyOrder: ["tiles", "strips", "bands", "opener", "full-bleed"],
+    favHeavyPriority: ["opener", "full-bleed"],
+    preferBreatherBeforeSpread: ["framed", "pair", "duo"],
+    invertFlip: false,
+    staggerMode: "recto",
+    insetCorner: "bottom-right",
+    bandSizes: [3, 2],
+    heroAtBottom: false,
+    deferSpreadInPadding: false,
+    preferCollageBeforeSpread: false,
+    includeDraftQuote: false,
+    denseTiles: false,
+  },
+  1: {
+    lightOrMediumPalette: [
+      "hero-side",
+      "duo",
+      "hero",
+      "framed",
+      "field-notes",
+      "pair",
+      "mosaic",
+      "justified",
+      "bordered",
+      "photo-grid",
+      "scrapbook",
+    ],
+    fromLightPalette: [
+      "full-bleed",
+      "strips",
+      "bands",
+      "opener",
+      "hero-side",
+      "inset",
+      "hero",
+      "duo",
+      "framed",
+      "mosaic",
+      "pair",
+      "tiles",
+      "justified",
+      "field-notes",
+      "bordered",
+      "photo-grid",
+      "scrapbook",
+    ],
+    fromMediumPalette: [
+      "full-bleed",
+      "bands",
+      "strips",
+      "hero-side",
+      "opener",
+      "duo",
+      "framed",
+      "pair",
+      "inset",
+      "hero",
+      "justified",
+      "field-notes",
+      "bordered",
+      "tiles",
+      "mosaic",
+      "photo-grid",
+      "scrapbook",
+    ],
+    avoidHeavyOrder: [
+      "hero-side",
+      "duo",
+      "hero",
+      "mosaic",
+      "pair",
+      "framed",
+      "justified",
+      "bordered",
+    ],
+    allowHeavyOrder: [
+      "full-bleed",
+      "strips",
+      "bands",
+      "hero-side",
+      "opener",
+      "tiles",
+    ],
+    favHeavyPriority: ["full-bleed", "opener"],
+    preferBreatherBeforeSpread: ["duo", "framed", "pair"],
+    invertFlip: true,
+    staggerMode: "verso",
+    insetCorner: "bottom-left",
+    bandSizes: [2, 3],
+    heroAtBottom: true,
+    deferSpreadInPadding: false,
+    preferCollageBeforeSpread: false,
+    includeDraftQuote: true,
+    denseTiles: false,
+  },
+  2: {
+    lightOrMediumPalette: [
+      "framed",
+      "bordered",
+      "pair",
+      "duo",
+      "justified",
+      "hero",
+      "hero-side",
+      "field-notes",
+      "mosaic",
+      "photo-grid",
+      "scrapbook",
+    ],
+    fromLightPalette: [
+      "framed",
+      "bordered",
+      "pair",
+      "duo",
+      "justified",
+      "opener",
+      "inset",
+      "hero",
+      "full-bleed",
+      "hero-side",
+      "field-notes",
+      "mosaic",
+      "bands",
+      "strips",
+      "tiles",
+      "photo-grid",
+      "scrapbook",
+    ],
+    fromMediumPalette: [
+      "framed",
+      "bordered",
+      "pair",
+      "justified",
+      "duo",
+      "field-notes",
+      "opener",
+      "full-bleed",
+      "inset",
+      "hero",
+      "hero-side",
+      "mosaic",
+      "bands",
+      "strips",
+      "tiles",
+      "photo-grid",
+      "scrapbook",
+    ],
+    avoidHeavyOrder: [
+      "framed",
+      "bordered",
+      "pair",
+      "duo",
+      "justified",
+      "hero",
+      "hero-side",
+      "mosaic",
+    ],
+    allowHeavyOrder: [
+      "framed",
+      "bordered",
+      "pair",
+      "justified",
+      "opener",
+      "full-bleed",
+      "bands",
+      "strips",
+      "tiles",
+    ],
+    favHeavyPriority: ["opener", "full-bleed"],
+    preferBreatherBeforeSpread: ["bordered", "framed", "pair"],
+    invertFlip: false,
+    staggerMode: "always",
+    insetCorner: "top-right",
+    bandSizes: [3, 2],
+    heroAtBottom: false,
+    deferSpreadInPadding: true,
+    preferCollageBeforeSpread: false,
+    includeDraftQuote: false,
+    denseTiles: false,
+  },
+  3: {
+    lightOrMediumPalette: [
+      "mosaic",
+      "scrapbook",
+      "photo-grid",
+      "field-notes",
+      "duo",
+      "hero",
+      "pair",
+      "hero-side",
+      "justified",
+      "framed",
+      "bordered",
+    ],
+    fromLightPalette: [
+      "mosaic",
+      "scrapbook",
+      "tiles",
+      "inset",
+      "photo-grid",
+      "field-notes",
+      "opener",
+      "duo",
+      "hero",
+      "strips",
+      "bands",
+      "pair",
+      "full-bleed",
+      "hero-side",
+      "justified",
+      "framed",
+      "bordered",
+    ],
+    fromMediumPalette: [
+      "scrapbook",
+      "mosaic",
+      "tiles",
+      "field-notes",
+      "inset",
+      "photo-grid",
+      "duo",
+      "pair",
+      "opener",
+      "hero",
+      "justified",
+      "full-bleed",
+      "hero-side",
+      "strips",
+      "bands",
+      "framed",
+      "bordered",
+    ],
+    avoidHeavyOrder: [
+      "mosaic",
+      "scrapbook",
+      "photo-grid",
+      "field-notes",
+      "duo",
+      "hero",
+      "pair",
+      "justified",
+      "framed",
+      "bordered",
+    ],
+    allowHeavyOrder: [
+      "mosaic",
+      "scrapbook",
+      "tiles",
+      "photo-grid",
+      "field-notes",
+      "inset",
+      "opener",
+      "strips",
+      "bands",
+      "full-bleed",
+    ],
+    favHeavyPriority: ["opener", "full-bleed"],
+    preferBreatherBeforeSpread: ["duo", "pair", "framed"],
+    invertFlip: true,
+    staggerMode: "never",
+    insetCorner: "top-left",
+    bandSizes: [2, 3],
+    heroAtBottom: true,
+    deferSpreadInPadding: false,
+    preferCollageBeforeSpread: true,
+    includeDraftQuote: false,
+    denseTiles: true,
+  },
+}
+
+function resolveStagger(mode: StaggerMode, isNextRecto: boolean): boolean {
+  switch (mode) {
+    case "recto":
+      return isNextRecto
+    case "verso":
+      return !isNextRecto
+    case "always":
+      return true
+    case "never":
+      return false
+  }
+}
+
+function resolveFlip(cfg: VariationConfig, isNextRecto: boolean): boolean {
+  return cfg.invertFlip ? !isNextRecto : isNextRecto
+}
+
 function buildPlaceholderPage(
   type: MagazinePageType,
   chapterNumber: number,
   isNextRecto: boolean,
+  variation: AutoLayoutVariationId = 0,
 ): MagazinePage {
+  const cfg = VARIATION_CONFIGS[variation]
+  const flip = resolveFlip(cfg, isNextRecto)
+  const stagger = resolveStagger(cfg.staggerMode, isNextRecto)
+
   switch (type) {
     case "spread":
       return {
@@ -240,6 +671,7 @@ function buildPlaceholderPage(
         ],
         title: "[Draft: Scene title]",
         body: "[Draft: 1–2 sentences about this place.]",
+        ...(cfg.heroAtBottom ? { at: "bottom" as const } : {}),
       }
     case "hero-side":
       return {
@@ -251,6 +683,7 @@ function buildPlaceholderPage(
         ],
         title: "[Draft: Vertical scene]",
         body: "[Draft: Short note about this place.]",
+        ...(cfg.invertFlip ? { side: "left" as const } : {}),
       }
     case "mosaic":
       return {
@@ -262,17 +695,19 @@ function buildPlaceholderPage(
           createPlaceholderPhoto("Mosaic 4 · Portrait", "portrait"),
           createPlaceholderPhoto("Mosaic 5 · Landscape", "landscape"),
         ],
-        flip: isNextRecto,
+        flip,
       }
-    case "photo-grid":
+    case "photo-grid": {
+      const count = cfg.denseTiles ? 6 : 4
       return {
         type: "photo-grid",
-        cols: 2,
+        cols: cfg.denseTiles ? 3 : 2,
         title: "[Draft: Contact sheet]",
-        photos: [1, 2, 3, 4].map((n) =>
-          createPlaceholderPhoto(`Grid ${n} · Square`, "square"),
+        photos: Array.from({ length: count }, (_, idx) =>
+          createPlaceholderPhoto(`Grid ${idx + 1} · Square`, "square"),
         ),
       }
+    }
     case "framed":
       return {
         type: "framed",
@@ -289,7 +724,7 @@ function buildPlaceholderPage(
         second: createPlaceholderPhoto("Duo Right · Landscape", "landscape"),
         title: "[Draft: Two moments]",
         body: "[Draft: Short note connecting these two frames.]",
-        flip: isNextRecto,
+        flip,
       }
     case "field-notes":
       return {
@@ -311,7 +746,7 @@ function buildPlaceholderPage(
         type: "pair",
         first: createPlaceholderPhoto("Pair Left · Landscape", "landscape"),
         second: createPlaceholderPhoto("Pair Right · Landscape", "landscape"),
-        stagger: isNextRecto,
+        stagger,
       }
     case "bordered":
       return {
@@ -325,7 +760,7 @@ function buildPlaceholderPage(
           createPlaceholderPhoto("Band 1 · Landscape", "landscape"),
           createPlaceholderPhoto("Band 2 · Landscape", "landscape"),
         ],
-        sizes: [3, 2],
+        sizes: [...cfg.bandSizes],
       }
     case "strips":
       return {
@@ -339,16 +774,18 @@ function buildPlaceholderPage(
         type: "inset",
         main: createPlaceholderPhoto("Inset Main · Portrait", "portrait"),
         small: createPlaceholderPhoto("Inset Detail · Square", "square"),
-        at: "bottom-right",
+        at: cfg.insetCorner,
       }
-    case "tiles":
+    case "tiles": {
+      const count = cfg.denseTiles ? 6 : 4
       return {
         type: "tiles",
-        cols: 2,
-        photos: [1, 2, 3, 4].map((n) =>
-          createPlaceholderPhoto(`Tile ${n} · Square`, "square"),
+        cols: cfg.denseTiles ? 3 : 2,
+        photos: Array.from({ length: count }, (_, idx) =>
+          createPlaceholderPhoto(`Tile ${idx + 1} · Square`, "square"),
         ),
       }
+    }
     case "justified":
       return {
         type: "justified",
@@ -457,60 +894,6 @@ function buildPlaceholderPage(
   }
 }
 
-const LIGHT_OR_MEDIUM_PALETTE: readonly MagazinePageType[] = [
-  "framed",
-  "hero",
-  "duo",
-  "hero-side",
-  "mosaic",
-  "field-notes",
-  "pair",
-  "photo-grid",
-  "justified",
-  "bordered",
-  "scrapbook",
-]
-
-const FROM_LIGHT_PALETTE: readonly MagazinePageType[] = [
-  "opener",
-  "full-bleed",
-  "inset",
-  "bands",
-  "strips",
-  "tiles",
-  "hero",
-  "hero-side",
-  "mosaic",
-  "photo-grid",
-  "duo",
-  "pair",
-  "field-notes",
-  "justified",
-  "bordered",
-  "framed",
-  "scrapbook",
-]
-
-const FROM_MEDIUM_PALETTE: readonly MagazinePageType[] = [
-  "duo",
-  "opener",
-  "full-bleed",
-  "framed",
-  "field-notes",
-  "pair",
-  "justified",
-  "inset",
-  "bands",
-  "strips",
-  "tiles",
-  "hero",
-  "hero-side",
-  "mosaic",
-  "photo-grid",
-  "bordered",
-  "scrapbook",
-]
-
 function padPlaceholderPages(opts: {
   readonly pages: MagazinePage[]
   readonly typeCounts: Map<MagazinePageType, number>
@@ -519,6 +902,7 @@ function padPlaceholderPages(opts: {
   readonly chapterNumber: number
   readonly avoidHeavyOnLastAdded: boolean
   readonly forbiddenLastType?: MagazinePageType
+  readonly variation?: AutoLayoutVariationId
 }): { readonly nextPrintPage: number; readonly chapterNumber: number } {
   const {
     pages,
@@ -526,7 +910,9 @@ function padPlaceholderPages(opts: {
     neededPrintPages,
     avoidHeavyOnLastAdded,
     forbiddenLastType,
+    variation = 0,
   } = opts
+  const cfg = VARIATION_CONFIGS[variation]
   let nextPrintPage = opts.startPrintPage
   let chapterNumber = opts.chapterNumber
   let needed = neededPrintPages
@@ -541,7 +927,7 @@ function padPlaceholderPages(opts: {
 
   const pushPadded = (type: MagazinePageType): void => {
     const isNextRecto = nextPrintPage % 2 === 1
-    const page = buildPlaceholderPage(type, chapterNumber, isNextRecto)
+    const page = buildPlaceholderPage(type, chapterNumber, isNextRecto, variation)
     if (type === "opener") {
       chapterNumber += 1
     }
@@ -559,7 +945,15 @@ function padPlaceholderPages(opts: {
     const mustAvoidHeavyNow =
       mustAvoidHeavy || (avoidHeavyOnLastAdded && needed === 1)
 
+    const allowSpreadNow =
+      (!cfg.deferSpreadInPadding || pages.length >= 6 || needed <= 3) &&
+      (!cfg.preferCollageBeforeSpread ||
+        (typeCounts.get("mosaic") ?? 0) > 0 ||
+        (typeCounts.get("scrapbook") ?? 0) > 0 ||
+        needed <= 4)
+
     if (
+      allowSpreadNow &&
       needed >= 2 &&
       !mustAvoidHeavy &&
       nextPrintPage % 2 === 0 &&
@@ -572,22 +966,27 @@ function padPlaceholderPages(opts: {
     }
 
     if (
+      allowSpreadNow &&
       needed >= 3 &&
       !mustAvoidHeavy &&
       nextPrintPage % 2 === 1 &&
       (typeCounts.get("spread") ?? 0) === 0 &&
-      canUse("framed", needed - 1) &&
       (typeCounts.get("spread") ?? 0) < LAYOUT_REGISTRY["spread"].maxPerIssue
     ) {
-      pushPadded("framed")
-      continue
+      const breather = cfg.preferBreatherBeforeSpread.find((t) =>
+        canUse(t, needed - 1),
+      )
+      if (breather) {
+        pushPadded(breather)
+        continue
+      }
     }
 
     const palette = mustAvoidHeavyNow
-      ? LIGHT_OR_MEDIUM_PALETTE
+      ? cfg.lightOrMediumPalette
       : prevWeight === "light"
-        ? FROM_LIGHT_PALETTE
-        : FROM_MEDIUM_PALETTE
+        ? cfg.fromLightPalette
+        : cfg.fromMediumPalette
 
     const picked = palette.find((t) => canUse(t, needed - 1))
     if (picked) {
@@ -1212,6 +1611,8 @@ export function generateAutoIssue(
 ): MagazineIssue {
   const usable = photos.filter((p) => !hasTag(p, "skip"))
   const shouldFillPlaceholders = options?.fillPlaceholders ?? true
+  const variation = normalizeAutoLayoutVariation(options?.variation)
+  const cfg = VARIATION_CONFIGS[variation]
   const pool = new PhotoPool(usable)
 
   if (usable.length === 0 && !shouldFillPlaceholders) {
@@ -1609,20 +2010,80 @@ export function generateAutoIssue(
 
   // Early Spread (must start on even printPage!)
   if (spreadCandidate) {
+    if (
+      variation === 2 &&
+      nextPrintPage % 2 === 0 &&
+      pool.remainingCount >= 4 &&
+      canUseLayout("framed") &&
+      canUseLayout("bordered")
+    ) {
+      const p1 = pool.takeBest((p) => !hasTag(p, "fav"), () => true)
+      const p2 = pool.takeBest((p) => !hasTag(p, "fav"), () => true)
+      if (p1 && p2) {
+        pushPage({ type: "framed", photo: toMagazinePhoto(p1) })
+        pushPage({ type: "bordered", photo: toMagazinePhoto(p2) })
+      }
+    }
+
     if (nextPrintPage % 2 === 1) {
-      const breatherPhoto = pool.takeBest(
-        (p) => !hasTag(p, "fav"),
-        () => true,
-      )
-      if (breatherPhoto && canUseLayout("framed")) {
-        pushPage({
-          type: "framed",
-          photo: toMagazinePhoto(breatherPhoto),
-        })
-      } else if (shouldFillPlaceholders && canUseLayout("framed")) {
-        pushPage(buildPlaceholderPage("framed", 2, true))
-      } else {
-        pushPage({ type: "blank" })
+      let placedBreather = false
+      for (const breatherType of cfg.preferBreatherBeforeSpread) {
+        if (!canUseLayout(breatherType)) continue
+        if (breatherType === "framed" || breatherType === "bordered") {
+          const breatherPhoto = pool.takeBest(
+            (p) => !hasTag(p, "fav"),
+            () => true,
+          )
+          if (breatherPhoto) {
+            pushPage(
+              breatherType === "framed"
+                ? { type: "framed", photo: toMagazinePhoto(breatherPhoto) }
+                : { type: "bordered", photo: toMagazinePhoto(breatherPhoto) },
+            )
+            placedBreather = true
+            break
+          }
+          if (shouldFillPlaceholders) {
+            pushPage(
+              buildPlaceholderPage(breatherType, 2, true, variation),
+            )
+            placedBreather = true
+            break
+          }
+        } else if (
+          (breatherType === "duo" || breatherType === "pair") &&
+          pool.remainingCount >= 2
+        ) {
+          const first = pool.takeBest((p) => !hasTag(p, "fav"), () => true)
+          const second = pool.takeBest((p) => !hasTag(p, "fav"), () => true)
+          if (first && second) {
+            pushPage(
+              breatherType === "duo"
+                ? {
+                    type: "duo",
+                    first: toMagazinePhoto(first),
+                    second: toMagazinePhoto(second),
+                    flip: resolveFlip(cfg, true),
+                    ...(first.place ? { title: first.place } : {}),
+                  }
+                : {
+                    type: "pair",
+                    first: toMagazinePhoto(first),
+                    second: toMagazinePhoto(second),
+                    stagger: resolveStagger(cfg.staggerMode, true),
+                  },
+            )
+            placedBreather = true
+            break
+          }
+        }
+      }
+      if (!placedBreather) {
+        if (shouldFillPlaceholders && canUseLayout("framed")) {
+          pushPage(buildPlaceholderPage("framed", 2, true, variation))
+        } else {
+          pushPage({ type: "blank" })
+        }
       }
     }
     pushPage({
@@ -1634,6 +2095,9 @@ export function generateAutoIssue(
 
   // Determine closing pages count
   const hasRealQuote = Boolean(brief.quote?.body && brief.quote.body.trim().length > 0)
+  const includeQuotePage =
+    hasRealQuote ||
+    (shouldFillPlaceholders && cfg.includeDraftQuote && normalizedTarget >= 8)
   const hasRealCredits = Boolean(brief.credits && brief.credits.length > 0)
   const shouldIncludeColophon = shouldFillPlaceholders
     ? hasRealCredits || normalizedTarget >= 16
@@ -1656,7 +2120,7 @@ export function generateAutoIssue(
   let closingPageCount = backCoverPage ? 1 : 0
   if (bwPeople.length > 0) closingPageCount += 1
   if (lovedItems.length > 0) closingPageCount += 1
-  if (hasRealQuote) closingPageCount += 1
+  if (includeQuotePage) closingPageCount += 1
   if (shouldIncludeColophon) closingPageCount += 1
 
   let chapterNumber = 2
@@ -1666,6 +2130,246 @@ export function generateAutoIssue(
   )
   const mustPlaceAllRemaining =
     shouldFillPlaceholders && usable.length <= normalizedTarget
+
+  const tryPlaceMiddleLayout = (
+    layoutType: MagazinePageType,
+    isNextRecto: boolean,
+  ): boolean => {
+    if (!canUseLayout(layoutType)) return false
+    const remaining = pool.remaining()
+    const flip = resolveFlip(cfg, isNextRecto)
+    const stagger = resolveStagger(cfg.staggerMode, isNextRecto)
+
+    switch (layoutType) {
+      case "mosaic": {
+        if (pool.remainingCount < 5) return false
+        const big = pool.takeBest(
+          (p) => hasTag(p, "fav") && isWideShape(p.shape),
+          (p) => isWideShape(p.shape) || p.shape === "square",
+          () => true,
+        )
+        if (!big) return false
+        const rest = pool.takeMany(4)
+        if (rest.length !== 4) return false
+        pushPage({
+          type: "mosaic",
+          photos: [big, ...rest].map(toMagazinePhoto),
+          flip,
+        })
+        return true
+      }
+      case "hero-side": {
+        if (pool.remainingCount < 3) return false
+        const tallMain = pool.takeBest((p) => isPortraitShape(p.shape))
+        if (!tallMain) return false
+        const smalls = pool.takeMany(2)
+        pushPage({
+          type: "hero-side",
+          main: toMagazinePhoto(tallMain),
+          photos: smalls.map(toMagazinePhoto),
+          ...(tallMain.place ? { title: tallMain.place } : {}),
+          ...(cfg.invertFlip ? { side: "left" as const } : {}),
+        })
+        return true
+      }
+      case "hero": {
+        if (pool.remainingCount < 3) return false
+        const wideMain = pool.takeBest((p) => isWideShape(p.shape))
+        if (!wideMain) return false
+        const smalls = pool.takeMany(2)
+        pushPage({
+          type: "hero",
+          main: toMagazinePhoto(wideMain),
+          photos: smalls.map(toMagazinePhoto),
+          ...(wideMain.place ? { title: wideMain.place } : {}),
+          ...(cfg.heroAtBottom ? { at: "bottom" as const } : {}),
+        })
+        return true
+      }
+      case "duo": {
+        if (pool.remainingCount < 2) return false
+        const first = pool.takeBest(
+          (p) => isPortraitShape(p.shape) || p.shape === "square",
+          () => true,
+        )
+        const second = pool.takeBest(
+          (p) => isWideShape(p.shape),
+          () => true,
+        )
+        if (!first || !second) return false
+        pushPage({
+          type: "duo",
+          first: toMagazinePhoto(first),
+          second: toMagazinePhoto(second),
+          flip,
+          ...(first.place ? { title: first.place } : {}),
+        })
+        return true
+      }
+      case "pair": {
+        if (pool.remainingCount < 2) return false
+        const first = pool.takeBest(() => true)
+        const second = pool.takeBest(() => true)
+        if (!first || !second) return false
+        pushPage({
+          type: "pair",
+          first: toMagazinePhoto(first),
+          second: toMagazinePhoto(second),
+          stagger,
+        })
+        return true
+      }
+      case "justified": {
+        if (pool.remainingCount < 4) return false
+        const batch = pool.takeMany(Math.min(6, pool.remainingCount))
+        pushPage({
+          type: "justified",
+          photos: batch.map(toMagazinePhoto),
+        })
+        return true
+      }
+      case "framed": {
+        const single = pool.takeBest(() => true)
+        if (!single) return false
+        pushPage({
+          type: "framed",
+          photo: toMagazinePhoto(single),
+        })
+        return true
+      }
+      case "bordered": {
+        const single = pool.takeBest(() => true)
+        if (!single) return false
+        pushPage({
+          type: "bordered",
+          photo: toMagazinePhoto(single),
+        })
+        return true
+      }
+      case "tiles": {
+        const detailCount = remaining.filter(
+          (p) => hasTag(p, "food") || hasTag(p, "detail") || p.shape === "square",
+        ).length
+        if (detailCount < 4) return false
+        const tilePhotos = pool.takeMany(
+          detailCount >= 6 ? 6 : 4,
+          (p) =>
+            hasTag(p, "food") || hasTag(p, "detail") || p.shape === "square",
+        )
+        pushPage({
+          type: "tiles",
+          photos: tilePhotos.map(toMagazinePhoto),
+          cols: tilePhotos.length >= 6 ? 3 : 2,
+        })
+        return true
+      }
+      case "strips": {
+        const portraitCount = remaining.filter((p) =>
+          isPortraitShape(p.shape),
+        ).length
+        if (portraitCount < 3) return false
+        const stripPhotos = pool.takeMany(3, (p) => isPortraitShape(p.shape))
+        pushPage({
+          type: "strips",
+          photos: stripPhotos.map(toMagazinePhoto),
+        })
+        return true
+      }
+      case "bands": {
+        const wideCount = remaining.filter((p) => isWideShape(p.shape)).length
+        if (wideCount < 2) return false
+        const bandPhotos = pool.takeMany(2, (p) => isWideShape(p.shape))
+        pushPage({
+          type: "bands",
+          photos: bandPhotos.map(toMagazinePhoto),
+          sizes: [...cfg.bandSizes],
+        })
+        return true
+      }
+      case "opener": {
+        const openPhoto = pool.takeBest(
+          (p) => isPortraitShape(p.shape) && Boolean(p.place),
+          (p) => isPortraitShape(p.shape),
+          () => true,
+        )
+        if (!openPhoto) return false
+        pushPage({
+          type: "opener",
+          photo: toMagazinePhoto(openPhoto),
+          title: openPhoto.place ?? `Chapter ${chapterNumber}`,
+          number: String(chapterNumber).padStart(2, "0"),
+          ...(openPhoto.caption ? { sub: openPhoto.caption } : {}),
+        })
+        chapterNumber += 1
+        return true
+      }
+      case "full-bleed": {
+        const fbPhoto = pool.takeBest(
+          (p) => isPortraitShape(p.shape),
+          () => true,
+        )
+        if (!fbPhoto) return false
+        pushPage({
+          type: "full-bleed",
+          photo: toMagazinePhoto(fbPhoto),
+          ...(fbPhoto.place ? { title: fbPhoto.place } : {}),
+        })
+        return true
+      }
+      case "photo-grid": {
+        if (pool.remainingCount < 4) return false
+        const count = cfg.denseTiles && pool.remainingCount >= 6 ? 6 : 4
+        const gridPhotos = pool.takeMany(count)
+        pushPage({
+          type: "photo-grid",
+          photos: gridPhotos.map(toMagazinePhoto),
+          cols: count >= 6 ? 3 : 2,
+        })
+        return true
+      }
+      case "scrapbook": {
+        if (pool.remainingCount < 4) return false
+        const sbPhotos = pool.takeMany(4)
+        pushPage({
+          type: "scrapbook",
+          photos: sbPhotos.map(toMagazinePhoto),
+        })
+        return true
+      }
+      case "field-notes": {
+        if (pool.remainingCount < 2) return false
+        const fnPhotos = pool.takeMany(Math.min(3, pool.remainingCount))
+        pushPage({
+          type: "field-notes",
+          title: "Field notes",
+          items: fnPhotos.map((entry, idx) => ({
+            photo: toMagazinePhoto(entry),
+            title: entry.place ?? `Note ${idx + 1}`,
+            text: entry.caption ?? "Observed along the route.",
+          })),
+        })
+        return true
+      }
+      case "inset": {
+        if (pool.remainingCount < 2) return false
+        const main = pool.takeBest(
+          (p) => isPortraitShape(p.shape),
+          () => true,
+        )
+        const small = pool.takeBest(() => true)
+        if (!main || !small) return false
+        pushPage({
+          type: "inset",
+          main: toMagazinePhoto(main),
+          small: toMagazinePhoto(small),
+          at: cfg.insetCorner,
+        })
+        return true
+      }
+      default:
+        return false
+    }
+  }
 
   // Middle photo chapters: iterate chronologically and alternate heavy / medium / light
   while (
@@ -1679,32 +2383,39 @@ export function generateAutoIssue(
     // Priority 1: #fav photos get big feature pages when heavy is allowed
     const favPhoto = remaining.find((p) => hasTag(p, "fav"))
     if (favPhoto && !mustAvoidHeavy) {
-      if (
-        isPortraitShape(favPhoto.shape) &&
-        isNextRecto &&
-        canUseLayout("opener") &&
-        favPhoto.place
-      ) {
-        pool.takeBest((p) => p.filename === favPhoto.filename)
-        pushPage({
-          type: "opener",
-          photo: toMagazinePhoto(favPhoto),
-          title: favPhoto.place,
-          number: String(chapterNumber).padStart(2, "0"),
-          ...(favPhoto.caption ? { sub: favPhoto.caption } : {}),
-        })
-        chapterNumber += 1
-        continue
+      let placedFav = false
+      for (const favLayout of cfg.favHeavyPriority) {
+        if (
+          favLayout === "opener" &&
+          isPortraitShape(favPhoto.shape) &&
+          isNextRecto &&
+          canUseLayout("opener") &&
+          favPhoto.place
+        ) {
+          pool.takeBest((p) => p.filename === favPhoto.filename)
+          pushPage({
+            type: "opener",
+            photo: toMagazinePhoto(favPhoto),
+            title: favPhoto.place,
+            number: String(chapterNumber).padStart(2, "0"),
+            ...(favPhoto.caption ? { sub: favPhoto.caption } : {}),
+          })
+          chapterNumber += 1
+          placedFav = true
+          break
+        }
+        if (favLayout === "full-bleed" && canUseLayout("full-bleed")) {
+          pool.takeBest((p) => p.filename === favPhoto.filename)
+          pushPage({
+            type: "full-bleed",
+            photo: toMagazinePhoto(favPhoto),
+            ...(favPhoto.place ? { title: favPhoto.place } : {}),
+          })
+          placedFav = true
+          break
+        }
       }
-      if (canUseLayout("full-bleed")) {
-        pool.takeBest((p) => p.filename === favPhoto.filename)
-        pushPage({
-          type: "full-bleed",
-          photo: toMagazinePhoto(favPhoto),
-          ...(favPhoto.place ? { title: favPhoto.place } : {}),
-        })
-        continue
-      }
+      if (placedFav) continue
     }
 
     // Priority 2: #us photo paired in an inset
@@ -1721,7 +2432,7 @@ export function generateAutoIssue(
             type: "inset",
             main: toMagazinePhoto(mainForInset),
             small: toMagazinePhoto(usPhoto),
-            at: "bottom-right",
+            at: cfg.insetCorner,
           })
           continue
         }
@@ -1731,7 +2442,7 @@ export function generateAutoIssue(
           type: "inset",
           main: createPlaceholderPhoto("Inset Main · Portrait", "portrait"),
           small: toMagazinePhoto(usPhoto),
-          at: "bottom-right",
+          at: cfg.insetCorner,
         })
         continue
       }
@@ -1739,118 +2450,14 @@ export function generateAutoIssue(
 
     // When we must avoid heavy, choose a light or medium layout
     if (mustAvoidHeavy) {
-      if (pool.remainingCount >= 5 && canUseLayout("mosaic")) {
-        const big = pool.takeBest(
-          (p) => hasTag(p, "fav") && isWideShape(p.shape),
-          (p) => isWideShape(p.shape) || p.shape === "square",
-          () => true,
-        )
-        if (big) {
-          const rest = pool.takeMany(4)
-          if (rest.length === 4) {
-            pushPage({
-              type: "mosaic",
-              photos: [big, ...rest].map(toMagazinePhoto),
-              flip: isNextRecto,
-            })
-            continue
-          }
+      let placedLight = false
+      for (const candidate of cfg.avoidHeavyOrder) {
+        if (tryPlaceMiddleLayout(candidate, isNextRecto)) {
+          placedLight = true
+          break
         }
       }
-
-      if (pool.remainingCount >= 3 && canUseLayout("hero-side")) {
-        const tallMain = pool.takeBest((p) => isPortraitShape(p.shape))
-        if (tallMain) {
-          const smalls = pool.takeMany(2)
-          pushPage({
-            type: "hero-side",
-            main: toMagazinePhoto(tallMain),
-            photos: smalls.map(toMagazinePhoto),
-            ...(tallMain.place ? { title: tallMain.place } : {}),
-          })
-          continue
-        }
-      }
-
-      if (pool.remainingCount >= 3 && canUseLayout("hero")) {
-        const wideMain = pool.takeBest((p) => isWideShape(p.shape))
-        if (wideMain) {
-          const smalls = pool.takeMany(2)
-          pushPage({
-            type: "hero",
-            main: toMagazinePhoto(wideMain),
-            photos: smalls.map(toMagazinePhoto),
-            ...(wideMain.place ? { title: wideMain.place } : {}),
-          })
-          continue
-        }
-      }
-
-      if (pool.remainingCount >= 2 && canUseLayout("duo")) {
-        const first = pool.takeBest(
-          (p) => isPortraitShape(p.shape) || p.shape === "square",
-          () => true,
-        )
-        const second = pool.takeBest(
-          (p) => isWideShape(p.shape),
-          () => true,
-        )
-        if (first && second) {
-          pushPage({
-            type: "duo",
-            first: toMagazinePhoto(first),
-            second: toMagazinePhoto(second),
-            flip: isNextRecto,
-            ...(first.place ? { title: first.place } : {}),
-          })
-          continue
-        }
-      }
-
-      if (pool.remainingCount >= 2 && canUseLayout("pair")) {
-        const first = pool.takeBest(() => true)
-        const second = pool.takeBest(() => true)
-        if (first && second) {
-          pushPage({
-            type: "pair",
-            first: toMagazinePhoto(first),
-            second: toMagazinePhoto(second),
-            stagger: isNextRecto,
-          })
-          continue
-        }
-      }
-
-      if (pool.remainingCount >= 4 && canUseLayout("justified")) {
-        const batch = pool.takeMany(Math.min(6, pool.remainingCount))
-        pushPage({
-          type: "justified",
-          photos: batch.map(toMagazinePhoto),
-        })
-        continue
-      }
-
-      if (canUseLayout("framed")) {
-        const single = pool.takeBest(() => true)
-        if (single) {
-          pushPage({
-            type: "framed",
-            photo: toMagazinePhoto(single),
-          })
-          continue
-        }
-      }
-
-      if (canUseLayout("bordered")) {
-        const single = pool.takeBest(() => true)
-        if (single) {
-          pushPage({
-            type: "bordered",
-            photo: toMagazinePhoto(single),
-          })
-          continue
-        }
-      }
+      if (placedLight) continue
 
       if (shouldFillPlaceholders && canUseLayout("duo")) {
         const single = pool.takeBest(() => true)
@@ -1859,7 +2466,7 @@ export function generateAutoIssue(
             type: "duo",
             first: toMagazinePhoto(single),
             second: createPlaceholderPhoto("Duo Right · Landscape", "landscape"),
-            flip: isNextRecto,
+            flip: resolveFlip(cfg, isNextRecto),
             ...(single.place ? { title: single.place } : {}),
           })
           continue
@@ -1869,114 +2476,20 @@ export function generateAutoIssue(
 
     // Heavy or medium layouts when heavy is allowed
     if (!mustAvoidHeavy) {
-      const portraitCount = remaining.filter((p) =>
-        isPortraitShape(p.shape),
-      ).length
-      const wideCount = remaining.filter((p) => isWideShape(p.shape)).length
-      const detailCount = remaining.filter(
-        (p) => hasTag(p, "food") || hasTag(p, "detail") || p.shape === "square",
-      ).length
-
-      if (detailCount >= 4 && canUseLayout("tiles")) {
-        const tilePhotos = pool.takeMany(
-          detailCount >= 6 ? 6 : 4,
-          (p) =>
-            hasTag(p, "food") || hasTag(p, "detail") || p.shape === "square",
-        )
-        pushPage({
-          type: "tiles",
-          photos: tilePhotos.map(toMagazinePhoto),
-          cols: tilePhotos.length >= 6 ? 3 : 2,
-        })
-        continue
-      }
-
-      if (portraitCount >= 3 && canUseLayout("strips")) {
-        const stripPhotos = pool.takeMany(3, (p) => isPortraitShape(p.shape))
-        pushPage({
-          type: "strips",
-          photos: stripPhotos.map(toMagazinePhoto),
-        })
-        continue
-      }
-
-      if (wideCount >= 2 && canUseLayout("bands")) {
-        const bandPhotos = pool.takeMany(2, (p) => isWideShape(p.shape))
-        pushPage({
-          type: "bands",
-          photos: bandPhotos.map(toMagazinePhoto),
-          sizes: [3, 2],
-        })
-        continue
-      }
-
-      if (canUseLayout("opener")) {
-        const openPhoto = pool.takeBest(
-          (p) => isPortraitShape(p.shape) && Boolean(p.place),
-          (p) => isPortraitShape(p.shape),
-          () => true,
-        )
-        if (openPhoto) {
-          pushPage({
-            type: "opener",
-            photo: toMagazinePhoto(openPhoto),
-            title: openPhoto.place ?? `Chapter ${chapterNumber}`,
-            number: String(chapterNumber).padStart(2, "0"),
-            ...(openPhoto.caption ? { sub: openPhoto.caption } : {}),
-          })
-          chapterNumber += 1
-          continue
+      let placedHeavyOrMedium = false
+      for (const candidate of cfg.allowHeavyOrder) {
+        if (tryPlaceMiddleLayout(candidate, isNextRecto)) {
+          placedHeavyOrMedium = true
+          break
         }
       }
-
-      if (canUseLayout("full-bleed")) {
-        const fbPhoto = pool.takeBest(
-          (p) => isPortraitShape(p.shape),
-          () => true,
-        )
-        if (fbPhoto) {
-          pushPage({
-            type: "full-bleed",
-            photo: toMagazinePhoto(fbPhoto),
-            ...(fbPhoto.place ? { title: fbPhoto.place } : {}),
-          })
-          continue
-        }
-      }
+      if (placedHeavyOrMedium) continue
     }
 
     // Fallback light / medium pages so the loop always progresses cleanly
-    if (pool.remainingCount >= 4 && canUseLayout("photo-grid")) {
-      const gridPhotos = pool.takeMany(4)
-      pushPage({
-        type: "photo-grid",
-        photos: gridPhotos.map(toMagazinePhoto),
-        cols: 2,
-      })
-      continue
-    }
-
-    if (pool.remainingCount >= 4 && canUseLayout("scrapbook")) {
-      const sbPhotos = pool.takeMany(4)
-      pushPage({
-        type: "scrapbook",
-        photos: sbPhotos.map(toMagazinePhoto),
-      })
-      continue
-    }
-
-    if (pool.remainingCount >= 2 && canUseLayout("pair")) {
-      const first = pool.takeBest(() => true)
-      const second = pool.takeBest(() => true)
-      if (first && second) {
-        pushPage({
-          type: "pair",
-          first: toMagazinePhoto(first),
-          second: toMagazinePhoto(second),
-        })
-        continue
-      }
-    }
+    if (tryPlaceMiddleLayout("photo-grid", isNextRecto)) continue
+    if (tryPlaceMiddleLayout("scrapbook", isNextRecto)) continue
+    if (tryPlaceMiddleLayout("pair", isNextRecto)) continue
 
     const fallback = pool.takeBest(() => true)
     if (!fallback) break
@@ -1997,7 +2510,7 @@ export function generateAutoIssue(
       Math.ceil(currentTotal / 4) * 4,
     )
     let needed = desiredTotal - currentTotal
-    if (needed === 0 && hasRealQuote && getPrevWeight() === "heavy") {
+    if (needed === 0 && includeQuotePage && getPrevWeight() === "heavy") {
       desiredTotal += 4
       needed += 4
     }
@@ -2008,7 +2521,8 @@ export function generateAutoIssue(
         startPrintPage: nextPrintPage,
         neededPrintPages: needed,
         chapterNumber,
-        avoidHeavyOnLastAdded: hasRealQuote,
+        avoidHeavyOnLastAdded: includeQuotePage,
+        variation,
       })
       nextPrintPage = padded.nextPrintPage
       chapterNumber = padded.chapterNumber
@@ -2016,23 +2530,35 @@ export function generateAutoIssue(
   }
 
   // Closing articles: Quote (heavy) ALWAYS precedes Best & Worst / Loved / Colophon (light)
-  if (hasRealQuote && brief.quote) {
+  if (includeQuotePage) {
+    const quoteBody =
+      hasRealQuote && brief.quote
+        ? brief.quote.body
+        : "[Draft: Memorable quote from the trip]"
+    const quoteBy = hasRealQuote && brief.quote?.by ? brief.quote.by : undefined
     if (getPrevWeight() !== "heavy") {
       pushPage({
         type: "quote",
-        body: brief.quote.body,
-        ...(brief.quote.by ? { by: brief.quote.by } : {}),
+        body: quoteBody,
+        ...(quoteBy ? { by: quoteBy } : {}),
       })
     } else if (shouldFillPlaceholders) {
       if (canUseLayout("framed")) {
-        pushPage(buildPlaceholderPage("framed", chapterNumber, nextPrintPage % 2 === 1))
+        pushPage(
+          buildPlaceholderPage(
+            "framed",
+            chapterNumber,
+            nextPrintPage % 2 === 1,
+            variation,
+          ),
+        )
       } else {
         pushPage({ type: "blank" })
       }
       pushPage({
         type: "quote",
-        body: brief.quote.body,
-        ...(brief.quote.by ? { by: brief.quote.by } : {}),
+        body: quoteBody,
+        ...(quoteBy ? { by: quoteBy } : {}),
       })
     }
   }
@@ -2177,7 +2703,104 @@ export function generateAutoIssue(
       (shouldBalanceMultipleOf4 || finalProjected >= 8) &&
       finalProjected % 4 !== 0
     ) {
-      const padCount = (4 - (finalProjected % 4)) % 4
+      let padCount = (4 - (finalProjected % 4)) % 4
+      if (padCount >= 2) {
+        const lastSpreadIdx = pages.reduce(
+          (acc, page, idx) => (page.type === "spread" ? idx : acc),
+          -1,
+        )
+        const canAddReplacementTypes = (
+          types: readonly MagazinePageType[],
+        ): boolean => {
+          const temp = new Map(typeCounts)
+          for (const t of types) {
+            const nextCount = (temp.get(t) ?? 0) + 1
+            if (nextCount > LAYOUT_REGISTRY[t].maxPerIssue) return false
+            temp.set(t, nextCount)
+          }
+          return true
+        }
+        const applyReplacement = (
+          idx: number,
+          oldType: MagazinePageType,
+          replacements: readonly MagazinePage[],
+        ): void => {
+          typeCounts.set(oldType, Math.max(0, (typeCounts.get(oldType) ?? 1) - 1))
+          for (const r of replacements) {
+            typeCounts.set(r.type, (typeCounts.get(r.type) ?? 0) + 1)
+          }
+          pages.splice(idx, 1, ...replacements)
+          nextPrintPage += replacements.length - 1
+          padCount -= replacements.length - 1
+        }
+
+        for (let idx = pages.length - 1; idx > lastSpreadIdx && padCount >= 2; idx -= 1) {
+          const candidate = pages[idx]
+          if (!candidate) continue
+          if (
+            (candidate.type === "scrapbook" ||
+              candidate.type === "photo-grid" ||
+              candidate.type === "justified") &&
+            candidate.photos.length === 4 &&
+            canAddReplacementTypes(["duo", "pair"])
+          ) {
+            applyReplacement(idx, candidate.type, [
+              {
+                type: "duo",
+                first: candidate.photos[0],
+                second: candidate.photos[1],
+                flip: resolveFlip(cfg, idx % 2 === 0),
+              },
+              {
+                type: "pair",
+                first: candidate.photos[2],
+                second: candidate.photos[3],
+                stagger: resolveStagger(cfg.staggerMode, idx % 2 === 1),
+              },
+            ])
+            continue
+          }
+          if (
+            candidate.type === "mosaic" &&
+            candidate.photos.length === 5 &&
+            canAddReplacementTypes(["hero", "pair"])
+          ) {
+            applyReplacement(idx, candidate.type, [
+              {
+                type: "hero",
+                main: candidate.photos[0],
+                photos: [candidate.photos[1], candidate.photos[2]],
+              },
+              {
+                type: "pair",
+                first: candidate.photos[3],
+                second: candidate.photos[4],
+                stagger: resolveStagger(cfg.staggerMode, idx % 2 === 1),
+              },
+            ])
+            continue
+          }
+          if (
+            (candidate.type === "hero" || candidate.type === "hero-side") &&
+            candidate.photos.length === 2 &&
+            canAddReplacementTypes(["duo", "framed"])
+          ) {
+            applyReplacement(idx, candidate.type, [
+              {
+                type: "duo",
+                first: candidate.main,
+                second: candidate.photos[0],
+                flip: resolveFlip(cfg, idx % 2 === 0),
+              },
+              {
+                type: "framed",
+                photo: candidate.photos[1],
+              },
+            ])
+          }
+        }
+      }
+
       for (let i = 0; i < padCount; i += 1) {
         pushPage({ type: "blank" })
       }
