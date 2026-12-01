@@ -53,6 +53,24 @@ async function fetchText(route) {
   return { status: response.status, headers: response.headers, body }
 }
 
+async function fetchIslandBundle(entryPath) {
+  const visitedChunks = new Set()
+  const queue = [entryPath]
+  let combinedBundle = ""
+  while (queue.length > 0) {
+    const chunkPath = queue.shift()
+    if (!chunkPath || visitedChunks.has(chunkPath)) continue
+    visitedChunks.add(chunkPath)
+    const chunkRes = await fetchText(chunkPath)
+    assert.equal(chunkRes.status, 200, `Expected 200 for chunk ${chunkPath}`)
+    combinedBundle += `\n${chunkRes.body}`
+    for (const m of chunkRes.body.matchAll(/from\s*"\.\/([^"]+\.js)"/g)) {
+      queue.push(`/_astro/${m[1]}`)
+    }
+  }
+  return combinedBundle
+}
+
 before(async () => {
   assert.ok(
     existsSync(path.join(ROOT_DIR, "dist", "index.html")),
@@ -94,6 +112,7 @@ const HTML_ROUTES = [
   "/photos/",
   "/books/",
   "/travel/",
+  "/travel/passport/",
   "/projects/",
   "/projects/bookbinder-studio/",
   "/projects/travel-planner/",
@@ -267,6 +286,7 @@ test("travel atlas renders lean, borderless World / U.S. atlas with perforated s
   assert.ok(body.includes(">U.S.<"))
   assert.ok(body.includes("Map"))
   assert.ok(body.includes("Poster"))
+  assert.ok(body.includes("Passport"))
   assert.ok(body.includes("park-stamp-card"), "Travel page should render postal stamp Poster Mode by default")
   assert.ok(body.includes("Chiricahua"), "Travel page SSR poster view should include Chiricahua")
   assert.ok(body.includes('closedby="any"'))
@@ -290,12 +310,11 @@ test("travel atlas renders lean, borderless World / U.S. atlas with perforated s
 
   const islandMatch = body.match(/component-url="(\/_astro\/UnifiedTravelAtlas\.[^"]+\.js)"/)
   assert.ok(islandMatch?.[1], "Travel page should hydrate UnifiedTravelAtlas island")
-  const islandRes = await fetchText(islandMatch[1])
-  assert.equal(islandRes.status, 200)
-  assert.ok(islandRes.body.includes("0 0 180 240"), "UnifiedTravelAtlas bundle should emit 3:4 WPA poster viewBox")
-  assert.ok(islandRes.body.includes("park-stamp-card"), "UnifiedTravelAtlas bundle should render postal stamp cards")
-  assert.ok(!islandRes.body.includes("parks-search"), "UnifiedTravelAtlas bundle should omit park search filter")
-  assert.ok(!islandRes.body.includes("parks-sort"), "UnifiedTravelAtlas bundle should omit park sort control")
+  const islandBundle = await fetchIslandBundle(islandMatch[1])
+  assert.ok(islandBundle.includes("0 0 180 240"), "UnifiedTravelAtlas bundle should emit 3:4 WPA poster viewBox")
+  assert.ok(islandBundle.includes("park-stamp-card"), "UnifiedTravelAtlas bundle should render postal stamp cards")
+  assert.ok(!islandBundle.includes("parks-search"), "UnifiedTravelAtlas bundle should omit park search filter")
+  assert.ok(!islandBundle.includes("parks-sort"), "UnifiedTravelAtlas bundle should omit park sort control")
   for (const bespokeCode of [
     "ACAD",
     "ARCH",
@@ -363,9 +382,57 @@ test("travel atlas renders lean, borderless World / U.S. atlas with perforated s
     "ZION",
   ]) {
     assert.ok(
-      islandRes.body.includes(bespokeCode),
+      islandBundle.includes(bespokeCode),
       `UnifiedTravelAtlas bundle should include bespoke artwork "${bespokeCode}"`,
     )
+  }
+})
+
+test("national parks stamps passport renders cover, filter toggles, cancellation ink CSS, and all 64 park codes without prototype chrome", async () => {
+  const { status, body } = await fetchText("/travel/passport/")
+  assert.equal(status, 200)
+  assert.ok(body.includes("National Parks Passport"))
+  assert.ok(!body.includes("Style A"))
+  assert.ok(!body.includes("Style B"))
+  assert.ok(body.includes("All 64"))
+  assert.ok(body.includes("Visited (50)"))
+  assert.ok(body.includes("passport-cover"))
+  assert.ok(body.includes('closedby="any"'))
+  assert.ok(!body.includes('role="dialog"'))
+  assert.ok(!body.includes('aria-modal='))
+
+  const cssMatch = body.match(/href="(\/_astro\/[^"]+\.css)"/)
+  assert.ok(cssMatch?.[1], "Passport page should link built Astro CSS stylesheet")
+  const cssRes = await fetchText(cssMatch[1])
+  assert.equal(cssRes.status, 200)
+  assert.ok(cssRes.body.includes("passport-cover"), "Built CSS should include .passport-cover rules")
+  assert.ok(cssRes.body.includes("passport-cancel-ink"), "Built CSS should include .passport-cancel-ink rules")
+  assert.ok(cssRes.body.includes("passport-leaf-turn-forward"), "Built CSS should include 3D page turn animation")
+  assert.ok(!cssRes.body.includes("passport-visa-sticker"), "Built CSS should omit unused visa sticker rules")
+  assert.ok(!cssRes.body.includes("passport-entry-stamp"), "Built CSS should omit unused visa entry stamp rules")
+
+  const islandMatch = body.match(/component-url="(\/_astro\/ParkPassportBook\.[^"]+\.js)"/)
+  assert.ok(islandMatch?.[1], "Passport page should hydrate ParkPassportBook island")
+  const combinedBundle = await fetchIslandBundle(islandMatch[1])
+
+  assert.ok(combinedBundle.includes("passport-cancel-ink"))
+  assert.ok(combinedBundle.includes("RESERVED SLOT"))
+  assert.ok(combinedBundle.includes("Stamps Sheet"))
+  assert.ok(!combinedBundle.includes("Style A"))
+  assert.ok(!combinedBundle.includes("Style B"))
+  assert.ok(!combinedBundle.includes("passport-visa-sticker"))
+  assert.ok(!combinedBundle.includes("NATIONAL PARK VISA"))
+  for (const code of [
+    "ACAD", "ARCH", "BADL", "BIBE", "BISC", "BLCA", "BRCA", "CANY",
+    "CARE", "CAVE", "CHIR", "CHIS", "CONG", "CRLA", "CUVA", "DENA",
+    "DEVA", "DRTO", "EVER", "GAAR", "GLAC", "GLBA", "GRBA", "GRCA",
+    "GRSA", "GRSM", "GRTE", "GUMO", "HALE", "HAVO", "HOSP", "INDU",
+    "ISRO", "JEFF", "JOTR", "KATM", "KEFJ", "KICA", "KOVA", "LACL",
+    "LAVO", "MACA", "MEVE", "MORA", "NERI", "NOCA", "NPSA", "OLYM",
+    "PEFO", "PINN", "REDW", "ROMO", "SAGU", "SEQU", "SHEN", "THRO",
+    "VIIS", "VOYA", "WHSA", "WICA", "WRST", "YELL", "YOSE", "ZION",
+  ]) {
+    assert.ok(combinedBundle.includes(code), `ParkPassportBook bundle should include park "${code}"`)
   }
 })
 
