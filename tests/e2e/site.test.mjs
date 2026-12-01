@@ -800,10 +800,10 @@ test("Magazine Studio dev server and API workflow scan, thumbnail, auto-layout, 
     assert.equal(scanRes.data.brief.region, "Europe")
     assert.equal(scanRes.data.brief.stampCode, "LIS")
     assert.equal(scanRes.data.brief.routeStops.length, 2)
+    assert.match(coverPhoto.thumbUrl, /&v=\d+/, "Scan should include mtime cache-buster on thumbUrl")
+    assert.match(coverPhoto.previewUrl, /&v=\d+/, "Scan should include mtime cache-buster on previewUrl")
 
-    const validThumbRes = await fetch(
-      `${devBaseUrl}/__studio/api/thumb?dir=${encodeURIComponent(tempDir)}&file=01-cover.png&w=240`,
-    )
+    const validThumbRes = await fetch(`${devBaseUrl}${coverPhoto.thumbUrl}`)
     const validThumbBytes = await validThumbRes.arrayBuffer()
     assert.equal(validThumbRes.status, 200)
     const expectedMime = sharpFn ? "image/webp" : "image/jpeg"
@@ -813,6 +813,58 @@ test("Magazine Studio dev server and API workflow scan, thumbnail, auto-layout, 
     )
     assert.ok(validThumbBytes.byteLength > 0, "Valid thumb should return non-empty bytes")
 
+    // Updating a photo on disk updates mtime v= URL and yields fresh thumbnail bytes
+    await new Promise((resolve) => setTimeout(resolve, 35))
+    await writePngFixture(
+      sharpFn,
+      path.join(tempDir, "01-cover.png"),
+      140,
+      180,
+      { r: 22, g: 118, b: 192 },
+    )
+    const afterEditScanRes = await fetchJson(`${devBaseUrl}/__studio/api/scan`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ dir: tempDir }),
+    })
+    assert.equal(afterEditScanRes.status, 200)
+    const editedCover = afterEditScanRes.data.photos.find(
+      (photo) => photo.filename === "01-cover.png",
+    )
+    assert.ok(editedCover, "Re-scan should include updated 01-cover.png")
+    assert.match(editedCover.thumbUrl, /&v=\d+/)
+    const updatedThumbRes = await fetch(`${devBaseUrl}${editedCover.thumbUrl}`)
+    assert.equal(updatedThumbRes.status, 200)
+    const updatedThumbBytes = await updatedThumbRes.arrayBuffer()
+    assert.notEqual(
+      Buffer.compare(Buffer.from(validThumbBytes), Buffer.from(updatedThumbBytes)),
+      0,
+      "Thumbnail bytes must refresh when photo file changes on disk",
+    )
+
+    // SSE live folder watch stream connects with text/event-stream and closes cleanly
+    const watchController = new AbortController()
+    const watchRes = await fetch(
+      `${devBaseUrl}/__studio/api/watch?dir=${encodeURIComponent(tempDir)}`,
+      { signal: watchController.signal },
+    )
+    assert.equal(watchRes.status, 200, "GET /__studio/api/watch must return 200")
+    assert.ok(
+      watchRes.headers.get("content-type")?.includes("text/event-stream"),
+      `Watch endpoint must return text/event-stream, got ${watchRes.headers.get("content-type")}`,
+    )
+    const reader = watchRes.body?.getReader()
+    if (reader) {
+      const firstChunk = await reader.read()
+      const chunkText = new TextDecoder().decode(firstChunk.value ?? new Uint8Array())
+      assert.ok(
+        chunkText.includes(": connected"),
+        `Expected initial SSE comment, got "${chunkText}"`,
+      )
+      await reader.cancel().catch(() => {})
+    }
+    watchController.abort()
+
     const traversalThumbRes = await fetch(
       `${devBaseUrl}/__studio/api/thumb?dir=${encodeURIComponent(tempDir)}&file=${encodeURIComponent("../package.json")}`,
     )
@@ -820,6 +872,24 @@ test("Magazine Studio dev server and API workflow scan, thumbnail, auto-layout, 
       traversalThumbRes.status,
       400,
       "Path traversal on /__studio/api/thumb must be rejected with 400",
+    )
+
+    const traversalOpenRes = await fetchJson(
+      `${devBaseUrl}/__studio/api/open-external`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          dir: tempDir,
+          file: "../package.json",
+          action: "finder",
+        }),
+      },
+    )
+    assert.equal(
+      traversalOpenRes.status,
+      400,
+      "Path traversal on /__studio/api/open-external must be rejected with 400",
     )
 
     const autoLayoutRes = await fetchJson(`${devBaseUrl}/__studio/api/auto-layout`, {

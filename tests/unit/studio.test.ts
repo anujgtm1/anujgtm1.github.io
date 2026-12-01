@@ -22,8 +22,18 @@ import {
 import {
   MAGAZINE_SCHEMA_VERSION,
   type MagazineIssue,
+  type MagazinePage,
   type StudioPhotoEntry,
 } from "../../src/types/magazine.ts"
+import {
+  MAX_ISSUE_HISTORY,
+  buildPhotoUsageMap,
+  createIssueHistory,
+  pushIssueHistory,
+  redoIssueHistory,
+  switchPageLayout,
+  undoIssueHistory,
+} from "../../src/components/studio/studioInspector.ts"
 
 test("sanitizeSlug and isValidSlug normalize arbitrary trip names safely", () => {
   assert.equal(sanitizeSlug("Portugal, Coast to Coast!"), "portugal-coast-to-coast")
@@ -421,4 +431,164 @@ test("buildAiArtDirectorPrompt summarizes folder, tags, page plan, and warnings"
   })
   assert.match(emptyDraftPrompt, /No `issue` layout drafted yet/)
   assert.match(emptyDraftPrompt, /## Current Validation Warnings\n- None\./)
+})
+
+test("switchPageLayout preserves existing photos and metadata across layout conversions", () => {
+  const brief = createDefaultBrief("lisbon-2026")
+  const photos: readonly StudioPhotoEntry[] = Array.from({ length: 6 }, (_, i) => ({
+    filename: `p0${i + 1}.jpg`,
+    thumbUrl: `/__studio/api/thumb?dir=%2Ftmp&file=p0${i + 1}.jpg&w=480&v=100`,
+    previewUrl: `/__studio/api/image?dir=%2Ftmp&file=p0${i + 1}.jpg&v=100`,
+    width: 1600,
+    height: 1200,
+    ratio: 1.333,
+    shape: "landscape",
+    focalPoint: { x: 50, y: 50 },
+    topCalm: true,
+    bottomCalm: true,
+    averageColor: "#8a7b6c",
+    tags: [],
+  }))
+
+  // 1. framed -> full-bleed
+  const framedPage: MagazinePage = {
+    type: "framed",
+    photo: { src: photos[0].previewUrl, alt: "Alt 1", caption: "Calm morning" },
+    title: "Alfama",
+    caption: "Tram tracks",
+    kicker: "Day 1",
+  }
+  const fullBleed = switchPageLayout(framedPage, "full-bleed", photos, brief)
+  assert.equal(fullBleed.type, "full-bleed")
+  if (fullBleed.type === "full-bleed") {
+    assert.equal(fullBleed.photo.src, photos[0].previewUrl)
+    assert.equal(fullBleed.title, "Alfama")
+    assert.equal(fullBleed.caption, "Tram tracks")
+  }
+
+  // 2. hero (3 photos) -> mosaic (5 photos, fills remaining 2 from unused photos)
+  const heroPage: MagazinePage = {
+    type: "hero",
+    main: { src: photos[0].previewUrl, alt: "Main" },
+    photos: [
+      { src: photos[1].previewUrl, alt: "Sub 1" },
+      { src: photos[2].previewUrl, alt: "Sub 2" },
+    ],
+    title: "Coastline",
+    body: "Cliff walk",
+  }
+  const mosaic = switchPageLayout(heroPage, "mosaic", photos, brief)
+  assert.equal(mosaic.type, "mosaic")
+  if (mosaic.type === "mosaic") {
+    assert.equal(mosaic.photos.length, 5)
+    assert.equal(mosaic.photos[0].src, photos[0].previewUrl)
+    assert.equal(mosaic.photos[1].src, photos[1].previewUrl)
+    assert.equal(mosaic.photos[2].src, photos[2].previewUrl)
+    assert.equal(mosaic.photos[3].src, photos[3].previewUrl)
+    assert.equal(mosaic.photos[4].src, photos[4].previewUrl)
+  }
+
+  // 3. duo -> pair
+  const duoPage: MagazinePage = {
+    type: "duo",
+    first: { src: photos[4].previewUrl, alt: "First" },
+    second: { src: photos[5].previewUrl, alt: "Second" },
+    title: "Evening",
+  }
+  const pair = switchPageLayout(duoPage, "pair", photos, brief)
+  assert.equal(pair.type, "pair")
+  if (pair.type === "pair") {
+    assert.equal(pair.first.src, photos[4].previewUrl)
+    assert.equal(pair.second.src, photos[5].previewUrl)
+  }
+})
+
+test("buildPhotoUsageMap maps normalized filenames from query params or basenames to sorted 1-based print pages", () => {
+  assert.equal(buildPhotoUsageMap(null).size, 0)
+
+  const issue: MagazineIssue = {
+    schemaVersion: MAGAZINE_SCHEMA_VERSION,
+    slug: "lisbon",
+    magazineTitle: "Wander",
+    issue: "No. 01",
+    tripTitle: "Lisbon",
+    date: "Oct 2026",
+    theme: { kind: "named", name: "terracotta" },
+    pages: [
+      {
+        type: "cover",
+        photo: {
+          src: "/__studio/api/image?dir=%2Ftmp%2Ftrip&file=cover.jpg&v=1234",
+          alt: "Cover",
+        },
+      }, // p.1
+      {
+        type: "spread",
+        photo: {
+          src: "/__studio/api/image?dir=%2Ftmp%2Ftrip&file=pano.jpg&v=5678",
+          alt: "Spread",
+        },
+      }, // p.2-3 (startPage = 2)
+      {
+        type: "duo",
+        first: { src: "/images/travel/lisbon/cover.jpg", alt: "Reuse" },
+        second: { src: "detail.jpg", alt: "Detail" },
+      }, // p.4
+      {
+        type: "back-cover",
+        photo: {
+          src: "/__studio/api/image?dir=%2Ftmp%2Ftrip&file=detail.jpg&v=999",
+          alt: "Back",
+        },
+      }, // p.5
+    ],
+  }
+
+  const usage = buildPhotoUsageMap(issue)
+  assert.deepEqual(usage.get("cover.jpg"), [1, 4])
+  assert.deepEqual(usage.get("pano.jpg"), [2])
+  assert.deepEqual(usage.get("detail.jpg"), [4, 5])
+  assert.equal(usage.get("missing.jpg"), undefined)
+})
+
+test("bounded issue undo/redo history transitions cleanly and caps at 40 entries", () => {
+  const makeIssue = (title: string): MagazineIssue => ({
+    schemaVersion: MAGAZINE_SCHEMA_VERSION,
+    slug: "test",
+    magazineTitle: "Wander",
+    issue: "No. 01",
+    tripTitle: title,
+    date: "2026",
+    theme: { kind: "named", name: "mono" },
+    pages: [{ type: "blank" }],
+  })
+
+  let history = createIssueHistory()
+  assert.equal(undoIssueHistory(history, makeIssue("v0")), null)
+  assert.equal(redoIssueHistory(history, makeIssue("v0")), null)
+
+  history = pushIssueHistory(history, makeIssue("v0"))
+  history = pushIssueHistory(history, makeIssue("v1"))
+  const undone1 = undoIssueHistory(history, makeIssue("v2"))
+  assert.ok(undone1)
+  assert.equal(undone1.issue.tripTitle, "v1")
+  assert.equal(undone1.history.future.length, 1)
+
+  const redone1 = redoIssueHistory(undone1.history, undone1.issue)
+  assert.ok(redone1)
+  assert.equal(redone1.issue.tripTitle, "v2")
+  assert.equal(redone1.history.future.length, 0)
+
+  // New push clears future redo branch
+  const pushedAfterUndo = pushIssueHistory(undone1.history, makeIssue("v1"))
+  assert.equal(pushedAfterUndo.future.length, 0)
+
+  // Bounded at MAX_ISSUE_HISTORY (40)
+  let capped = createIssueHistory()
+  for (let i = 0; i < MAX_ISSUE_HISTORY + 15; i += 1) {
+    capped = pushIssueHistory(capped, makeIssue(`v${i}`))
+  }
+  assert.equal(capped.past.length, MAX_ISSUE_HISTORY)
+  assert.equal(capped.past[0]?.tripTitle, "v15")
+  assert.equal(capped.past[MAX_ISSUE_HISTORY - 1]?.tripTitle, `v${MAX_ISSUE_HISTORY + 14}`)
 })

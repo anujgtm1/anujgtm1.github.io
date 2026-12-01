@@ -866,6 +866,86 @@ test("generateAutoIssue skips #skip, prioritizes #cover/#back/#spread/#fav, orde
   assert.equal(parseMagazineIssue(emptyIssue).ok, true)
 })
 
+test("generateAutoIssue balances print page count to a multiple of 4 across varied photo counts", () => {
+  const makePhotos = (count: number): readonly StudioPhotoEntry[] =>
+    Array.from({ length: count }, (_, idx) => {
+      const isPortrait = idx % 2 === 0
+      const isSpread = idx === 2
+      return {
+        filename: `img-${String(idx + 1).padStart(2, "0")}.jpg`,
+        previewUrl: `/photos/img-${idx + 1}.jpg`,
+        thumbUrl: `/photos/img-${idx + 1}-t.jpg`,
+        width: isSpread ? 4800 : isPortrait ? 3000 : 4000,
+        height: isSpread ? 2700 : isPortrait ? 4000 : 2667,
+        ratio: isSpread ? 1.77 : isPortrait ? 0.75 : 1.5,
+        shape: isSpread ? "panorama" : isPortrait ? "portrait" : "landscape",
+        focalPoint: { x: 50, y: 50 },
+        topCalm: idx === 0,
+        bottomCalm: idx === count - 1,
+        averageColor: "#8c6d53",
+        taken: `2026-10-${String((idx % 28) + 1).padStart(2, "0")}T10:00:00Z`,
+        tags: idx === 0 ? ["cover"] : isSpread ? ["spread", "fav"] : idx === count - 1 ? ["back"] : [],
+        place: idx % 3 === 0 ? `Stop ${idx + 1}` : undefined,
+      }
+    })
+
+  const scenarios: readonly { readonly count: number; readonly targetPages: number }[] = [
+    { count: 5, targetPages: 8 },
+    { count: 5, targetPages: 12 },
+    { count: 10, targetPages: 12 },
+    { count: 10, targetPages: 16 },
+    { count: 24, targetPages: 16 },
+    { count: 24, targetPages: 24 },
+  ]
+
+  for (const { count, targetPages } of scenarios) {
+    const brief: StudioTripBrief = {
+      slug: `trip-${count}-${targetPages}`,
+      magazineTitle: "Wander",
+      issue: "No. 08",
+      tripTitle: `Trip ${count}`,
+      date: "October 2026",
+      city: "Kyoto",
+      country: "Japan",
+      region: "Asia",
+      stampCode: "KYO",
+      lat: 35.0116,
+      lng: 135.7681,
+      summary: "Autumn alleys and cedar hills.",
+      targetPages,
+      theme: { kind: "named", name: "terracotta" },
+      routeStops: [
+        { place: "Kyoto", when: "Days 1-4" },
+        { place: "Nara", when: "Day 5" },
+      ],
+      numbers: [{ value: String(count), label: "frames" }],
+      aboutTrip: { body: "Walking slow streets at dawn." },
+      credits: [{ label: "Photos", value: "Anuj" }],
+    }
+
+    const issue = generateAutoIssue(makePhotos(count), brief)
+    assert.equal(parseMagazineIssue(issue).ok, true)
+
+    const slots = computePageSlots(issue.pages)
+    const totalPrintPages = slots[slots.length - 1]?.endPage ?? 0
+    assert.equal(
+      totalPrintPages % 4,
+      0,
+      `Expected multiple of 4 print pages for ${count} photos / target ${targetPages}, got ${totalPrintPages}`,
+    )
+
+    const warnings = validateMagazineIssue(issue, { printMode: true })
+    const parityWarnings = warnings.filter(
+      (w) => w.code === "print-multiple-of-4" || w.code === "spread-odd-page",
+    )
+    assert.deepEqual(
+      parityWarnings,
+      [],
+      `Expected zero multiple-of-4 or spread-parity warnings for ${count} photos / target ${targetPages}`,
+    )
+  }
+})
+
 test("exportIssueToTypst serializes themes, escapes Typst syntax, formats ph() focal points, and supports all 29 layouts", () => {
   assert.equal(escapeTypstString('a\\b"c\nd'), 'a\\\\b\\"c\\nd')
   assert.equal(
