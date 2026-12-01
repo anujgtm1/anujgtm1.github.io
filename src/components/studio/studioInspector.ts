@@ -5,8 +5,107 @@ import type {
   MagazinePhoto,
   StudioPhotoEntry,
   StudioTripBrief,
-} from "../../types/magazine"
-import { assertNever } from "../../lib/magazine"
+} from "../../types/magazine.ts"
+import { assertNever, computePageSlots } from "../../lib/magazine/index.ts"
+
+export const MAX_ISSUE_HISTORY = 40 as const
+
+export type IssueHistory = {
+  readonly past: readonly MagazineIssue[]
+  readonly future: readonly MagazineIssue[]
+}
+
+export function createIssueHistory(): IssueHistory {
+  return { past: [], future: [] }
+}
+
+export function pushIssueHistory(
+  history: IssueHistory,
+  snapshot: MagazineIssue,
+  maxEntries: number = MAX_ISSUE_HISTORY,
+): IssueHistory {
+  const limit = Math.max(1, maxEntries)
+  const nextPast = [...history.past, snapshot]
+  const trimmedPast =
+    nextPast.length > limit ? nextPast.slice(nextPast.length - limit) : nextPast
+  return {
+    past: trimmedPast,
+    future: [],
+  }
+}
+
+export function undoIssueHistory(
+  history: IssueHistory,
+  current: MagazineIssue,
+  maxEntries: number = MAX_ISSUE_HISTORY,
+): { readonly history: IssueHistory; readonly issue: MagazineIssue } | null {
+  if (history.past.length === 0) return null
+  const limit = Math.max(1, maxEntries)
+  const previous = history.past[history.past.length - 1]
+  const nextPast = history.past.slice(0, -1)
+  const nextFuture = [current, ...history.future].slice(0, limit)
+  return {
+    history: { past: nextPast, future: nextFuture },
+    issue: previous,
+  }
+}
+
+export function redoIssueHistory(
+  history: IssueHistory,
+  current: MagazineIssue,
+  maxEntries: number = MAX_ISSUE_HISTORY,
+): { readonly history: IssueHistory; readonly issue: MagazineIssue } | null {
+  if (history.future.length === 0) return null
+  const limit = Math.max(1, maxEntries)
+  const next = history.future[0]
+  const nextFuture = history.future.slice(1)
+  const nextPast = [...history.past, current]
+  const trimmedPast =
+    nextPast.length > limit ? nextPast.slice(nextPast.length - limit) : nextPast
+  return {
+    history: { past: trimmedPast, future: nextFuture },
+    issue: next,
+  }
+}
+
+export function extractNormalizedPhotoFilename(src: string): string | null {
+  const trimmed = src.trim()
+  if (!trimmed) return null
+  if (
+    trimmed.startsWith("/__studio/api/") ||
+    trimmed.includes("?file=") ||
+    trimmed.includes("&file=")
+  ) {
+    try {
+      const url = new URL(trimmed, "http://localhost")
+      const file = url.searchParams.get("file")?.trim()
+      if (file) {
+        const slashIdx = Math.max(file.lastIndexOf("/"), file.lastIndexOf("\\"))
+        return slashIdx >= 0 ? file.slice(slashIdx + 1) : file
+      }
+    } catch {
+      // Fall back to basename parsing
+    }
+  }
+  const withoutQuery = trimmed.split("?")[0]?.split("#")[0] ?? trimmed
+  const slashIdx = Math.max(
+    withoutQuery.lastIndexOf("/"),
+    withoutQuery.lastIndexOf("\\"),
+  )
+  const base = slashIdx >= 0 ? withoutQuery.slice(slashIdx + 1) : withoutQuery
+  return base.length > 0 ? base : null
+}
+
+export function withPhotoUrlVersion(src: string, mtimeMs: number): string {
+  if (!src.startsWith("/__studio/api/")) return src
+  try {
+    const url = new URL(src, "http://localhost")
+    url.searchParams.set("v", String(Math.round(mtimeMs)))
+    return `${url.pathname}${url.search}`
+  } catch {
+    return src
+  }
+}
 
 export const ADDABLE_PAGE_TYPES: readonly MagazinePageType[] = [
   "full-bleed",
@@ -431,14 +530,460 @@ function updatePhotoIfMatching(
   entry: StudioPhotoEntry,
 ): MagazinePhoto {
   const targetUrl = entry.previewUrl || entry.filename
-  if (photo.src !== targetUrl && photo.src !== entry.filename) {
+  const photoFilename = extractNormalizedPhotoFilename(photo.src)
+  if (
+    photo.src !== targetUrl &&
+    photo.src !== entry.filename &&
+    photoFilename !== entry.filename
+  ) {
     return photo
   }
   return {
     ...photo,
+    ...(photo.src.startsWith("/__studio/api/") ? { src: targetUrl } : {}),
     x: Math.round(entry.focalPoint.x),
     y: Math.round(entry.focalPoint.y),
     ...(entry.caption ? { caption: entry.caption } : {}),
+  }
+}
+
+export function refreshPhotoVersionInIssue(
+  issue: MagazineIssue,
+  filename: string,
+  mtimeMs: number,
+): MagazineIssue {
+  const update = (photo: MagazinePhoto): MagazinePhoto => {
+    if (extractNormalizedPhotoFilename(photo.src) !== filename) {
+      return photo
+    }
+    const nextSrc = withPhotoUrlVersion(photo.src, mtimeMs)
+    return nextSrc === photo.src ? photo : { ...photo, src: nextSrc }
+  }
+  const pages = issue.pages.map((page): MagazinePage => {
+    switch (page.type) {
+      case "cover":
+      case "spread":
+      case "full-bleed":
+      case "opener":
+      case "framed":
+      case "back-cover":
+      case "bordered":
+        return { ...page, photo: update(page.photo) }
+      case "contents":
+      case "story":
+      case "glance":
+      case "quote":
+      case "colophon":
+        return page.photo ? { ...page, photo: update(page.photo) } : page
+      case "route":
+        return page.map ? { ...page, map: update(page.map) } : page
+      case "hero":
+      case "hero-side":
+        return {
+          ...page,
+          main: update(page.main),
+          photos: page.photos.map(update),
+        }
+      case "mosaic":
+      case "photo-grid":
+      case "strips":
+      case "bands":
+      case "tiles":
+      case "scrapbook":
+      case "justified":
+        return { ...page, photos: page.photos.map(update) }
+      case "duo":
+      case "pair":
+        return { ...page, first: update(page.first), second: update(page.second) }
+      case "inset":
+        return { ...page, main: update(page.main), small: update(page.small) }
+      case "field-notes":
+        return {
+          ...page,
+          items: page.items.map((item) => ({
+            ...item,
+            photo: update(item.photo),
+          })),
+        }
+      case "best-worst":
+        return {
+          ...page,
+          ...(page.photo ? { photo: update(page.photo) } : {}),
+          people: page.people.map((person) =>
+            person.photo ? { ...person, photo: update(person.photo) } : person,
+          ),
+        }
+      case "loved":
+        return {
+          ...page,
+          items: page.items.map((item) => ({
+            ...item,
+            photo: update(item.photo),
+          })),
+        }
+      case "blank":
+        return page
+      default:
+        return assertNever(
+          page,
+          "Unhandled page type in refreshPhotoVersionInIssue",
+        )
+    }
+  })
+  return { ...issue, pages }
+}
+
+export function buildPhotoUsageMap(
+  issue: MagazineIssue | null,
+): ReadonlyMap<string, readonly number[]> {
+  if (!issue) return new Map()
+  const slots = computePageSlots(issue.pages)
+  const usage = new Map<string, Set<number>>()
+
+  for (let i = 0; i < issue.pages.length; i += 1) {
+    const page = issue.pages[i]
+    const printPage = slots[i]?.startPage ?? i + 1
+    const photoSlots = getEditablePhotoSlots(page)
+    for (const slot of photoSlots) {
+      const filename = extractNormalizedPhotoFilename(slot.photo.src)
+      if (!filename) continue
+      let pagesSet = usage.get(filename)
+      if (!pagesSet) {
+        pagesSet = new Set<number>()
+        usage.set(filename, pagesSet)
+      }
+      pagesSet.add(printPage)
+    }
+  }
+
+  const result = new Map<string, readonly number[]>()
+  for (const [filename, pagesSet] of usage) {
+    result.set(
+      filename,
+      [...pagesSet].sort((a, b) => a - b),
+    )
+  }
+  return result
+}
+
+function takePhotosForLayoutSwitch(
+  existing: readonly MagazinePhoto[],
+  count: number,
+  photos: readonly StudioPhotoEntry[],
+): readonly MagazinePhoto[] {
+  const result: MagazinePhoto[] = existing.slice(0, count)
+  if (result.length >= count) {
+    return result
+  }
+
+  const usedFilenames = new Set<string>()
+  for (const photo of result) {
+    const name = extractNormalizedPhotoFilename(photo.src)
+    if (name) usedFilenames.add(name)
+  }
+
+  const active = photos.filter((p) => !p.tags.includes("skip"))
+  const unusedActive = active.filter((p) => !usedFilenames.has(p.filename))
+  const fallbackPool = active.length > 0 ? active : photos
+
+  for (const entry of unusedActive) {
+    if (result.length >= count) break
+    usedFilenames.add(entry.filename)
+    result.push(studioEntryToMagazinePhoto(entry))
+  }
+
+  for (const entry of fallbackPool) {
+    if (result.length >= count) break
+    if (usedFilenames.has(entry.filename)) continue
+    usedFilenames.add(entry.filename)
+    result.push(studioEntryToMagazinePhoto(entry))
+  }
+
+  const placeholder: MagazinePhoto = {
+    src: "",
+    alt: "Placeholder frame",
+    x: 50,
+    y: 50,
+  }
+  let cycleIdx = 0
+  while (result.length < count) {
+    const entry = fallbackPool[cycleIdx % Math.max(1, fallbackPool.length)]
+    result.push(entry ? studioEntryToMagazinePhoto(entry) : placeholder)
+    cycleIdx += 1
+  }
+
+  return result
+}
+
+export function switchPageLayout(
+  page: MagazinePage,
+  targetType: MagazinePageType,
+  photos: readonly StudioPhotoEntry[],
+  brief: StudioTripBrief,
+): MagazinePage {
+  if (page.type === targetType) return page
+
+  const existingPhotos = getEditablePhotoSlots(page)
+    .map((slot) => slot.photo)
+    .filter((photo) => photo.src.trim().length > 0)
+
+  const title =
+    "title" in page && typeof page.title === "string" && page.title.trim()
+      ? page.title
+      : undefined
+  const kicker =
+    "kicker" in page && typeof page.kicker === "string" && page.kicker.trim()
+      ? page.kicker
+      : undefined
+  const body =
+    "body" in page && typeof page.body === "string" && page.body.trim()
+      ? page.body
+      : undefined
+  const caption =
+    "caption" in page && typeof page.caption === "string" && page.caption.trim()
+      ? page.caption
+      : undefined
+  const tagline =
+    "tagline" in page && typeof page.tagline === "string" && page.tagline.trim()
+      ? page.tagline
+      : undefined
+
+  const take = (count: number) =>
+    takePhotosForLayoutSwitch(existingPhotos, count, photos)
+
+  switch (targetType) {
+    case "cover":
+      return {
+        type: "cover",
+        photo: take(1)[0],
+        ...(title ? { title } : {}),
+        tagline: tagline ?? brief.summary,
+      }
+    case "contents":
+      return {
+        type: "contents",
+        entries: "auto",
+        ...(title ? { title } : {}),
+        intro: body ?? brief.summary,
+        ...(existingPhotos[0] ? { photo: existingPhotos[0] } : {}),
+      }
+    case "story":
+      return {
+        type: "story",
+        title: title ?? brief.aboutTrip?.title ?? "Field story",
+        kicker: kicker ?? "Story",
+        body:
+          body ??
+          (brief.aboutTrip?.body?.trim()
+            ? brief.aboutTrip.body
+            : "Add your narrative here in the page inspector."),
+        photo: take(1)[0],
+      }
+    case "spread":
+      return {
+        type: "spread",
+        photo: take(1)[0],
+        ...(title ? { title } : {}),
+        ...(caption ? { caption } : {}),
+      }
+    case "full-bleed":
+      return {
+        type: "full-bleed",
+        photo: take(1)[0],
+        ...(title ? { title } : {}),
+        ...(caption ? { caption } : {}),
+      }
+    case "opener":
+      return {
+        type: "opener",
+        photo: take(1)[0],
+        title: title ?? (brief.city || "Chapter"),
+        number: "02",
+        ...(kicker ? { kicker } : {}),
+      }
+    case "hero": {
+      const p = take(3)
+      return {
+        type: "hero",
+        main: p[0],
+        photos: [p[1], p[2]],
+        ...(title ? { title } : {}),
+        ...(body ? { body } : {}),
+      }
+    }
+    case "hero-side": {
+      const p = take(3)
+      return {
+        type: "hero-side",
+        main: p[0],
+        photos: [p[1], p[2]],
+        ...(title ? { title } : {}),
+        ...(body ? { body } : {}),
+      }
+    }
+    case "mosaic":
+      return { type: "mosaic", photos: take(5) }
+    case "photo-grid":
+      return {
+        type: "photo-grid",
+        photos: take(Math.max(4, Math.min(6, existingPhotos.length))),
+        cols: 2,
+        ...(title ? { title } : {}),
+        ...(kicker ? { kicker } : {}),
+      }
+    case "framed":
+      return {
+        type: "framed",
+        photo: take(1)[0],
+        ...(title ? { title } : {}),
+        ...(kicker ? { kicker } : {}),
+        ...(caption ? { caption } : {}),
+      }
+    case "duo": {
+      const p = take(2)
+      return {
+        type: "duo",
+        first: p[0],
+        second: p[1],
+        ...(title ? { title } : {}),
+        ...(body ? { body } : {}),
+      }
+    }
+    case "field-notes": {
+      const p = take(Math.max(2, existingPhotos.length))
+      return {
+        type: "field-notes",
+        title: title ?? "Field notes",
+        ...(kicker ? { kicker } : {}),
+        items: p.map((ph, idx) => ({
+          photo: ph,
+          title: `Note ${idx + 1}`,
+          text: ph.caption ?? "Observed along the route.",
+        })),
+      }
+    }
+    case "best-worst":
+      return {
+        type: "best-worst",
+        ...(title ? { title } : {}),
+        ...(kicker ? { kicker } : {}),
+        ...(existingPhotos[0] ? { photo: existingPhotos[0] } : {}),
+        people:
+          brief.bestWorst && brief.bestWorst.length > 0
+            ? brief.bestWorst.map((b) => ({
+                name: b.name,
+                best: b.best,
+                worst: b.worst,
+              }))
+            : [
+                {
+                  name: "Traveler",
+                  best: "First evening walk",
+                  worst: "Early flight",
+                },
+              ],
+      }
+    case "loved": {
+      const p = take(Math.max(4, existingPhotos.length))
+      return {
+        type: "loved",
+        ...(title ? { title } : {}),
+        ...(kicker ? { kicker } : {}),
+        items: p.map((ph, idx) => ({
+          photo: ph,
+          name: brief.thingsWeLoved?.[idx]?.name ?? `Favorite ${idx + 1}`,
+          ...(brief.thingsWeLoved?.[idx]?.note
+            ? { note: brief.thingsWeLoved[idx].note }
+            : {}),
+        })),
+      }
+    }
+    case "glance":
+      return {
+        type: "glance",
+        ...(title ? { title } : {}),
+        ...(body ? { body } : {}),
+        ...(existingPhotos[0] ? { photo: existingPhotos[0] } : {}),
+        facts:
+          brief.numbers.length > 0
+            ? brief.numbers
+            : [{ value: "1", label: "journey" }],
+        ...(brief.routeStops.length > 1
+          ? { route: brief.routeStops.map((s) => s.place).join(" → ") }
+          : {}),
+      }
+    case "route":
+      return {
+        type: "route",
+        ...(title ? { title } : {}),
+        ...(kicker ? { kicker } : {}),
+        ...(body ? { body } : {}),
+        ...(existingPhotos[0] ? { map: existingPhotos[0] } : {}),
+        stops:
+          brief.routeStops.length > 0
+            ? brief.routeStops
+            : [{ place: brief.city, when: brief.date }],
+      }
+    case "quote":
+      return {
+        type: "quote",
+        body:
+          body ??
+          (brief.quote?.body?.trim()
+            ? brief.quote.body
+            : "Just one more street."),
+        ...(brief.quote?.by ? { by: brief.quote.by } : {}),
+        ...(existingPhotos[0] ? { photo: existingPhotos[0] } : {}),
+      }
+    case "colophon":
+      return {
+        type: "colophon",
+        ...(title ? { title } : {}),
+        ...(body ? { body } : {}),
+        ...(existingPhotos[0] ? { photo: existingPhotos[0] } : {}),
+        credits:
+          brief.credits && brief.credits.length > 0
+            ? brief.credits
+            : [
+                {
+                  label: "Edition",
+                  value: `${brief.magazineTitle} ${brief.issue}`,
+                },
+              ],
+      }
+    case "back-cover":
+      return {
+        type: "back-cover",
+        photo: take(1)[0],
+        ...(body ? { body } : {}),
+      }
+    case "blank":
+      return { type: "blank" }
+    case "strips":
+      return { type: "strips", photos: take(3) }
+    case "bands":
+      return { type: "bands", photos: take(2), sizes: [3, 2] }
+    case "tiles":
+      return { type: "tiles", photos: take(4), cols: 2 }
+    case "inset": {
+      const p = take(2)
+      return { type: "inset", main: p[0], small: p[1], at: "bottom-right" }
+    }
+    case "bordered":
+      return { type: "bordered", photo: take(1)[0] }
+    case "pair": {
+      const p = take(2)
+      return { type: "pair", first: p[0], second: p[1] }
+    }
+    case "scrapbook":
+      return { type: "scrapbook", photos: take(4) }
+    case "justified":
+      return { type: "justified", photos: take(4) }
+    default:
+      return assertNever(
+        targetType,
+        "Unhandled page type in switchPageLayout",
+      )
   }
 }
 

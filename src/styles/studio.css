@@ -148,6 +148,36 @@
   opacity: 0.56;
 }
 
+.studio-photo-card--selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.studio-shortcut-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem 0.85rem;
+  padding: 0.45rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  background-color: var(--surface);
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 0.7rem;
+  color: var(--ink-muted);
+}
+
+.studio-shortcut-bar kbd {
+  display: inline-block;
+  padding: 0.08rem 0.35rem;
+  border: 1px solid var(--border);
+  border-radius: 0.3rem;
+  background-color: var(--bg);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 0.68rem;
+}
+
 .studio-thumb-box {
   position: relative;
   aspect-ratio: 4 / 3;
@@ -281,4 +311,89 @@ dialog.studio-focal-dialog:modal {
 .studio-page-row--active {
   border-color: var(--accent);
   background-color: var(--accent-soft);
+}
+
+.studio-slot-row {
+  display: grid;
+  grid-template-columns: 3.25rem minmax(0, 1fr);
+  gap: 0.6rem;
+  align-items: center;
+  padding: 0.45rem;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  background-color: var(--bg);
+}
+
+.studio-slot-thumb {
+  inline-size: 3.25rem;
+  block-size: 2.5rem;
+  border-radius: 0.35rem;
+  object-fit: cover;
+  background-color: var(--surface);
+  border: 1px solid var(--border);
+  display: block;
+}
+
+/* Visual Photo Picker Modal Dialog */
+dialog.studio-picker-dialog:modal {
+  inline-size: min(95dvw, 66rem);
+  max-block-size: min(88dvh, 50rem);
+}
+
+.studio-picker-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(11.5rem, 1fr));
+  gap: 0.85rem;
+}
+
+.studio-picker-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  padding: 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 0.65rem;
+  background-color: var(--surface-elevated);
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+
+.studio-picker-card:hover,
+.studio-picker-card:focus-visible {
+  border-color: var(--accent);
+  outline: none;
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.studio-picker-card--current {
+  border-color: var(--accent);
+  background-color: var(--accent-soft);
+}
+
+.studio-usage-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.1rem 0.4rem;
+  border-radius: 9999px;
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 0.65rem;
+  line-height: 1.3;
+  background-color: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--ink-muted);
+}
+
+.studio-usage-badge--used {
+  background-color: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .studio-photo-card,
+  .studio-picker-card {
+    transition: border-color 140ms ease, box-shadow 140ms ease;
+  }
 }

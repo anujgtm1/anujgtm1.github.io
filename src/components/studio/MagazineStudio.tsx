@@ -37,17 +37,35 @@ import {
 import { MagazineReader } from "../magazine"
 import {
   ADDABLE_PAGE_TYPES,
+  type IssueHistory,
+  buildPhotoUsageMap,
   createDefaultPageForType,
+  createIssueHistory,
+  extractNormalizedPhotoFilename,
   getEditablePhotoSlots,
+  pushIssueHistory,
+  redoIssueHistory,
+  refreshPhotoVersionInIssue,
   replacePhotoSlotOnPage,
   studioEntryToMagazinePhoto,
+  switchPageLayout,
   syncPhotoEditsIntoIssue,
+  undoIssueHistory,
   updatePageTextField,
+  withPhotoUrlVersion,
 } from "./studioInspector"
 import "../../styles/studio.css"
 
 type StudioTabId = "curate" | "brief" | "layout"
 type PhotoFilterId = "all" | "active" | "fav" | "featured" | "skipped"
+type PickerFilterId = "all" | "unused" | "fav"
+
+type PickerTarget = {
+  readonly pageIndex: number
+  readonly slotKey: string
+  readonly slotLabel: string
+  readonly currentFilename: string | null
+}
 
 type StudioStatusResponse = {
   readonly ok: boolean
@@ -121,9 +139,30 @@ async function postJson<T>(url: string, body: unknown): Promise<T> {
   return data as T
 }
 
+function registerDialogLightDismissFallback(
+  dialog: HTMLDialogElement | undefined,
+): (() => void) | undefined {
+  if (!dialog || "closedBy" in HTMLDialogElement.prototype) return undefined
+  const onClick = (event: MouseEvent) => {
+    if (event.target !== dialog) return
+    const rect = dialog.getBoundingClientRect()
+    const isInside =
+      rect.top <= event.clientY &&
+      event.clientY <= rect.top + rect.height &&
+      rect.left <= event.clientX &&
+      event.clientX <= rect.left + rect.width
+    if (!isInside) {
+      dialog.close()
+    }
+  }
+  dialog.addEventListener("click", onClick)
+  return () => dialog.removeEventListener("click", onClick)
+}
+
 export default function MagazineStudio() {
   const tabBaseId = createUniqueId()
   const focalTitleId = createUniqueId()
+  const pickerTitleId = createUniqueId()
 
   const [dirInput, setDirInput] = createSignal("")
   const [activeDir, setActiveDir] = createSignal("")
@@ -132,6 +171,7 @@ export default function MagazineStudio() {
 
   const [activeTab, setActiveTab] = createSignal<StudioTabId>("curate")
   const [photoFilter, setPhotoFilter] = createSignal<PhotoFilterId>("all")
+  const [selectedPhotoIndex, setSelectedPhotoIndex] = createSignal(0)
   const [photos, setPhotos] = createSignal<readonly StudioPhotoEntry[]>([])
   const [suggestedTheme, setSuggestedTheme] = createSignal<MagazineThemeSpec>({
     kind: "named",
@@ -139,6 +179,9 @@ export default function MagazineStudio() {
   })
   const [brief, setBrief] = createSignal<StudioTripBrief | null>(null)
   const [issue, setIssue] = createSignal<MagazineIssue | null>(null)
+  const [issueHistory, setIssueHistory] = createSignal<IssueHistory>(
+    createIssueHistory(),
+  )
 
   const [selectedPageIndex, setSelectedPageIndex] = createSignal(0)
   const [addPageType, setAddPageType] = createSignal<MagazinePageType>("full-bleed")
@@ -154,10 +197,41 @@ export default function MagazineStudio() {
   // Focal Point Modal State
   const [focalFilename, setFocalFilename] = createSignal<string | null>(null)
   const [draggingFocal, setDraggingFocal] = createSignal(false)
+
+  // Visual Photo Picker Modal State
+  const [pickerTarget, setPickerTarget] = createSignal<PickerTarget | null>(null)
+  const [pickerFilter, setPickerFilter] = createSignal<PickerFilterId>("all")
+  const [pickerQuery, setPickerQuery] = createSignal("")
+
+  let curateGridRef: HTMLDivElement | undefined
   let focalDialogRef: HTMLDialogElement | undefined
   let focalStageRef: HTMLDivElement | undefined
+  let pickerDialogRef: HTMLDialogElement | undefined
   let saveTimer: ReturnType<typeof setTimeout> | undefined
   let copyFeedbackTimer: ReturnType<typeof setTimeout> | undefined
+
+  function scrollPhotoCardIntoView(index: number) {
+    const card = curateGridRef?.querySelector<HTMLElement>(
+      `[data-photo-index="${index}"]`,
+    )
+    if (!card) return
+    const reduceMotion =
+      typeof window !== "undefined" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    card.scrollIntoView({
+      block: "nearest",
+      behavior: reduceMotion ? "auto" : "smooth",
+    })
+  }
+
+  function getCurateGridColumns(): number {
+    if (!curateGridRef || typeof window === "undefined") return 1
+    const cols = window
+      .getComputedStyle(curateGridRef)
+      .gridTemplateColumns.trim()
+    if (!cols || cols === "none") return 1
+    return Math.max(1, cols.split(/\s+/).length)
+  }
 
   onMount(() => {
     void (async () => {
@@ -173,41 +247,165 @@ export default function MagazineStudio() {
       }
     })()
 
-    const dialog = focalDialogRef
-    let cleanupFallback: (() => void) | undefined
-    if (dialog && !("closedBy" in HTMLDialogElement.prototype)) {
-      let pressedOutside = false
-      const isOutside = (event: PointerEvent): boolean => {
-        if (event.target !== dialog) return false
-        const rect = dialog.getBoundingClientRect()
-        return (
-          event.clientX < rect.left ||
-          event.clientX > rect.right ||
-          event.clientY < rect.top ||
-          event.clientY > rect.bottom
-        )
+    const cleanupFocalFallback = registerDialogLightDismissFallback(focalDialogRef)
+    const cleanupPickerFallback = registerDialogLightDismissFallback(pickerDialogRef)
+
+    const onWindowKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented) return
+      if (focalDialogRef?.open || pickerDialogRef?.open) return
+      const target = event.target
+      if (
+        target instanceof HTMLElement &&
+        (target.matches("input, textarea, select, [contenteditable='true']") ||
+          target.closest("input, textarea, select, [contenteditable='true']"))
+      ) {
+        return
       }
-      const onPointerDown = (event: PointerEvent) => {
-        pressedOutside = isOutside(event)
-      }
-      const onPointerUp = (event: PointerEvent) => {
-        if (pressedOutside && isOutside(event)) {
-          dialog.close()
+
+      const keyLower = event.key.toLowerCase()
+
+      if ((event.metaKey || event.ctrlKey) && !event.altKey && keyLower === "z") {
+        if (activeTab() === "layout" && issue()) {
+          event.preventDefault()
+          if (event.shiftKey) {
+            handleRedo()
+          } else {
+            handleUndo()
+          }
         }
-        pressedOutside = false
+        return
       }
-      dialog.addEventListener("pointerdown", onPointerDown)
-      dialog.addEventListener("pointerup", onPointerUp)
-      cleanupFallback = () => {
-        dialog.removeEventListener("pointerdown", onPointerDown)
-        dialog.removeEventListener("pointerup", onPointerUp)
+
+      if (
+        activeTab() !== "curate" ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.altKey
+      ) {
+        return
+      }
+
+      const list = filteredPhotos()
+      if (list.length === 0) return
+
+      const moveSelection = (nextIdx: number) => {
+        const clamped = Math.max(0, Math.min(list.length - 1, nextIdx))
+        setSelectedPhotoIndex(clamped)
+        scrollPhotoCardIntoView(clamped)
+      }
+
+      if (event.key === "ArrowRight") {
+        event.preventDefault()
+        moveSelection(selectedPhotoIndex() + 1)
+        return
+      }
+      if (event.key === "ArrowLeft") {
+        event.preventDefault()
+        moveSelection(selectedPhotoIndex() - 1)
+        return
+      }
+      if (event.key === "ArrowDown") {
+        event.preventDefault()
+        moveSelection(selectedPhotoIndex() + getCurateGridColumns())
+        return
+      }
+      if (event.key === "ArrowUp") {
+        event.preventDefault()
+        moveSelection(selectedPhotoIndex() - getCurateGridColumns())
+        return
+      }
+
+      const currentPhoto = list[selectedPhotoIndex()]
+      if (!currentPhoto) return
+
+      const tagShortcutMap: Readonly<Record<string, PhotoTag>> = {
+        f: "fav",
+        x: "skip",
+        c: "cover",
+        s: "spread",
+        u: "us",
+        b: "back",
+      }
+      const mappedTag = tagShortcutMap[keyLower]
+      if (mappedTag) {
+        event.preventDefault()
+        togglePhotoTag(currentPhoto.filename, mappedTag)
+        return
+      }
+
+      if (event.key === "Enter" || event.key === " ") {
+        if (
+          target instanceof HTMLButtonElement ||
+          target instanceof HTMLAnchorElement
+        ) {
+          return
+        }
+        event.preventDefault()
+        openFocalPicker(currentPhoto.filename)
       }
     }
+
+    window.addEventListener("keydown", onWindowKeyDown)
 
     onCleanup(() => {
       if (saveTimer !== undefined) clearTimeout(saveTimer)
       if (copyFeedbackTimer !== undefined) clearTimeout(copyFeedbackTimer)
-      cleanupFallback?.()
+      window.removeEventListener("keydown", onWindowKeyDown)
+      cleanupFocalFallback?.()
+      cleanupPickerFallback?.()
+    })
+  })
+
+  // Live SSE folder watcher (draft-changed & photo-changed)
+  createEffect(() => {
+    const dir = activeDir()
+    if (!dir || typeof EventSource === "undefined") return
+    const source = new EventSource(
+      `/__studio/api/watch?dir=${encodeURIComponent(dir)}`,
+    )
+    source.addEventListener("draft-changed", () => {
+      void syncExternalDraft(dir)
+    })
+    source.addEventListener("photo-changed", (evt) => {
+      if (!(evt instanceof MessageEvent) || typeof evt.data !== "string") return
+      try {
+        const payload = JSON.parse(evt.data) as unknown
+        if (
+          !isRecord(payload) ||
+          typeof payload["file"] !== "string" ||
+          typeof payload["mtimeMs"] !== "number"
+        ) {
+          return
+        }
+        const file = payload["file"]
+        const mtimeMs = payload["mtimeMs"]
+        const exists = photos().some((p) => p.filename === file)
+        if (!exists) {
+          void syncExternalDraft(dir, `Detected new photo: ${file}`)
+          return
+        }
+        setPhotos((prev) =>
+          prev.map((p) =>
+            p.filename === file
+              ? {
+                  ...p,
+                  thumbUrl: withPhotoUrlVersion(p.thumbUrl, mtimeMs),
+                  previewUrl: withPhotoUrlVersion(p.previewUrl, mtimeMs),
+                }
+              : p,
+          ),
+        )
+        setIssue((prevIssue) =>
+          prevIssue
+            ? refreshPhotoVersionInIssue(prevIssue, file, mtimeMs)
+            : prevIssue,
+        )
+      } catch {
+        // Ignore malformed SSE payload
+      }
+    })
+    onCleanup(() => {
+      source.close()
     })
   })
 
@@ -276,7 +474,9 @@ export default function MagazineStudio() {
       setSuggestedTheme(data.suggestedTheme)
       setBrief(data.brief)
       setIssue(data.issue)
+      setIssueHistory(createIssueHistory())
       setSelectedPageIndex(0)
+      setSelectedPhotoIndex(0)
       setSaveState("saved")
       setToast({
         kind: "info",
@@ -293,6 +493,64 @@ export default function MagazineStudio() {
       })
     } finally {
       setBusyAction(null)
+    }
+  }
+
+  async function syncExternalDraft(
+    dir: string,
+    customTitle?: string,
+  ): Promise<void> {
+    const prevPageIdx = selectedPageIndex()
+    try {
+      const data = await postJson<StudioScanResponse>("/__studio/api/scan", {
+        dir,
+      })
+      if (activeDir() !== dir) return
+      setPhotos(data.photos)
+      setSuggestedTheme(data.suggestedTheme)
+      setBrief(data.brief)
+      setIssue(data.issue)
+      setSaveState("saved")
+      const nextLen = data.issue?.pages.length ?? 0
+      setSelectedPageIndex(
+        nextLen > 0 ? Math.max(0, Math.min(prevPageIdx, nextLen - 1)) : 0,
+      )
+      setToast({
+        kind: "info",
+        title: customTitle ?? "Synced external draft update",
+      })
+    } catch {
+      // Ignore transient external sync errors
+    }
+  }
+
+  async function handleOpenExternal(
+    filename: string,
+    action: "affinity" | "finder",
+  ): Promise<void> {
+    const dir = activeDir()
+    if (!dir) return
+    try {
+      const res = await postJson<{ ok: boolean; openedWith: string }>(
+        "/__studio/api/open-external",
+        { dir, file: filename, action },
+      )
+      setToast({
+        kind: "info",
+        title:
+          action === "finder"
+            ? `Revealed ${filename} in Finder`
+            : `Opened ${filename} in ${res.openedWith}`,
+      })
+    } catch (err) {
+      setToast({
+        kind: "error",
+        title:
+          action === "finder"
+            ? "Could not reveal in Finder"
+            : "Could not open in Affinity",
+        detail: err instanceof Error ? err.message : String(err),
+      })
     }
   }
 
@@ -374,6 +632,7 @@ export default function MagazineStudio() {
         photos: photos(),
         brief: currentBrief,
       })
+      recordIssueSnapshot()
       setIssue(res.issue)
       setSelectedPageIndex(0)
       scheduleAutoSave()
@@ -611,6 +870,32 @@ export default function MagazineStudio() {
     return current.pages[selectedPageIndex()] ?? null
   })
 
+  const photoUsageMap = createMemo(() => buildPhotoUsageMap(issue()))
+
+  const pickerCandidates = createMemo(() => {
+    const usage = photoUsageMap()
+    const filter = pickerFilter()
+    const q = pickerQuery().trim().toLowerCase()
+    const base = activePhotos().filter((p) => {
+      if (filter === "unused" && (usage.get(p.filename)?.length ?? 0) > 0) {
+        return false
+      }
+      if (filter === "fav" && !p.tags.includes("fav")) {
+        return false
+      }
+      if (q) {
+        const hay = `${p.filename} ${p.place ?? ""} ${p.caption ?? ""}`.toLowerCase()
+        if (!hay.includes(q)) return false
+      }
+      return true
+    })
+    return [...base].sort((a, b) => {
+      const aUsed = (usage.get(a.filename)?.length ?? 0) > 0 ? 1 : 0
+      const bUsed = (usage.get(b.filename)?.length ?? 0) > 0 ? 1 : 0
+      return aUsed - bUsed
+    })
+  })
+
   // Clamp selectedPageIndex if issue pages shrink
   createEffect(() => {
     const len = issue()?.pages.length ?? 0
@@ -618,6 +903,54 @@ export default function MagazineStudio() {
       setSelectedPageIndex(len - 1)
     }
   })
+
+  // Clamp selectedPhotoIndex when filter changes
+  createEffect(() => {
+    const len = filteredPhotos().length
+    if (len === 0) {
+      setSelectedPhotoIndex(0)
+    } else if (selectedPhotoIndex() >= len) {
+      setSelectedPhotoIndex(len - 1)
+    }
+  })
+
+  function recordIssueSnapshot() {
+    const current = issue()
+    if (!current) return
+    setIssueHistory((prev) => pushIssueHistory(prev, current))
+  }
+
+  function handleUndo() {
+    const current = issue()
+    if (!current) return
+    const result = undoIssueHistory(issueHistory(), current)
+    if (!result) return
+    setIssueHistory(result.history)
+    setIssue(result.issue)
+    if (
+      result.issue.pages.length > 0 &&
+      selectedPageIndex() >= result.issue.pages.length
+    ) {
+      setSelectedPageIndex(result.issue.pages.length - 1)
+    }
+    scheduleAutoSave()
+  }
+
+  function handleRedo() {
+    const current = issue()
+    if (!current) return
+    const result = redoIssueHistory(issueHistory(), current)
+    if (!result) return
+    setIssueHistory(result.history)
+    setIssue(result.issue)
+    if (
+      result.issue.pages.length > 0 &&
+      selectedPageIndex() >= result.issue.pages.length
+    ) {
+      setSelectedPageIndex(result.issue.pages.length - 1)
+    }
+    scheduleAutoSave()
+  }
 
   function mutatePages(updater: (pages: readonly MagazinePage[]) => readonly MagazinePage[]) {
     setIssue((prev) => {
@@ -631,6 +964,7 @@ export default function MagazineStudio() {
     const target = index + delta
     const current = issue()
     if (!current || target < 0 || target >= current.pages.length) return
+    recordIssueSnapshot()
     mutatePages((pages) => {
       const copy = [...pages]
       const item = copy[index]
@@ -644,6 +978,7 @@ export default function MagazineStudio() {
   function deletePage(index: number) {
     const current = issue()
     if (!current || current.pages.length <= 1) return
+    recordIssueSnapshot()
     mutatePages((pages) => pages.filter((_, i) => i !== index))
     setSelectedPageIndex((prev) => Math.max(0, Math.min(prev, current.pages.length - 2)))
   }
@@ -668,6 +1003,7 @@ export default function MagazineStudio() {
       scheduleAutoSave()
       return
     }
+    recordIssueSnapshot()
     const insertAt = Math.min(current.pages.length, selectedPageIndex() + 1)
     mutatePages((pages) => [
       ...pages.slice(0, insertAt),
@@ -680,6 +1016,51 @@ export default function MagazineStudio() {
   function updateSelectedPage(updater: (page: MagazinePage) => MagazinePage) {
     const idx = selectedPageIndex()
     mutatePages((pages) => pages.map((p, i) => (i === idx ? updater(p) : p)))
+  }
+
+  function handleSwitchPageLayout(targetType: MagazinePageType) {
+    const currentBrief = brief()
+    const currentPage = selectedPage()
+    if (!currentBrief || !currentPage || currentPage.type === targetType) return
+    recordIssueSnapshot()
+    const converted = switchPageLayout(
+      currentPage,
+      targetType,
+      photos(),
+      currentBrief,
+    )
+    const idx = selectedPageIndex()
+    mutatePages((pages) => pages.map((p, i) => (i === idx ? converted : p)))
+  }
+
+  function openPhotoPicker(
+    slotKey: string,
+    slotLabel: string,
+    currentSrc: string,
+  ) {
+    const pageIndex = selectedPageIndex()
+    const currentFilename = extractNormalizedPhotoFilename(currentSrc)
+    setPickerTarget({ pageIndex, slotKey, slotLabel, currentFilename })
+    setPickerFilter("all")
+    setPickerQuery("")
+    if (pickerDialogRef && !pickerDialogRef.open) {
+      pickerDialogRef.showModal()
+    }
+  }
+
+  function applyPickerPhoto(entry: StudioPhotoEntry) {
+    const target = pickerTarget()
+    if (!target) return
+    recordIssueSnapshot()
+    const replacement = studioEntryToMagazinePhoto(entry)
+    mutatePages((pages) =>
+      pages.map((page, idx) =>
+        idx === target.pageIndex
+          ? replacePhotoSlotOnPage(page, target.slotKey, replacement)
+          : page,
+      ),
+    )
+    pickerDialogRef?.close()
   }
 
   function handleTabKeyDown(event: KeyboardEvent, currentIdx: number) {
@@ -955,15 +1336,45 @@ export default function MagazineStudio() {
               </p>
             </div>
 
-            <div class="studio-photo-grid">
+            <div class="studio-shortcut-bar" aria-label="Keyboard culling shortcuts">
+              <span>
+                <kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd> Navigate
+              </span>
+              <span>
+                <kbd>F</kbd> #fav
+              </span>
+              <span>
+                <kbd>X</kbd> #skip
+              </span>
+              <span>
+                <kbd>C</kbd> #cover
+              </span>
+              <span>
+                <kbd>S</kbd> #spread
+              </span>
+              <span>
+                <kbd>U</kbd> #us
+              </span>
+              <span>
+                <kbd>B</kbd> #back
+              </span>
+              <span>
+                <kbd>Enter</kbd> / <kbd>Space</kbd> Focal
+              </span>
+            </div>
+
+            <div ref={curateGridRef} class="studio-photo-grid">
               <For each={filteredPhotos()}>
                 {(photo, idx) => {
                   const isSkipped = () => photo.tags.includes("skip")
+                  const isSelected = () => selectedPhotoIndex() === idx()
                   return (
                     <article
+                      data-photo-index={idx()}
                       class={`studio-photo-card ${
                         isSkipped() ? "studio-photo-card--skipped" : ""
-                      }`}
+                      } ${isSelected() ? "studio-photo-card--selected" : ""}`}
+                      onClick={() => setSelectedPhotoIndex(idx())}
                     >
                       <button
                         type="button"
@@ -1040,6 +1451,27 @@ export default function MagazineStudio() {
                           onClick={() => openFocalPicker(photo.filename)}
                         >
                           Focal
+                        </button>
+                      </div>
+
+                      <div class="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          class="studio-btn !min-block-size-0 !py-1 !px-2 text-[11px] flex-1"
+                          onClick={() =>
+                            void handleOpenExternal(photo.filename, "affinity")
+                          }
+                        >
+                          Affinity
+                        </button>
+                        <button
+                          type="button"
+                          class="studio-btn !min-block-size-0 !py-1 !px-2 text-[11px] flex-1"
+                          onClick={() =>
+                            void handleOpenExternal(photo.filename, "finder")
+                          }
+                        >
+                          Finder
                         </button>
                       </div>
                     </article>
@@ -1858,7 +2290,7 @@ export default function MagazineStudio() {
           <div class="studio-layout-workspace pt-2">
             {/* Left Sidebar */}
             <aside class="studio-panel p-4 space-y-4">
-              <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex flex-col gap-2">
                 <button
                   type="button"
                   class="studio-btn studio-btn--primary w-full"
@@ -1869,6 +2301,26 @@ export default function MagazineStudio() {
                     ? "Generating Layout…"
                     : "Auto-Layout Issue"}
                 </button>
+                <div class="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    class="studio-btn !min-block-size-0 !py-1.5 text-xs"
+                    disabled={issueHistory().past.length === 0 || !issue()}
+                    title="Undo layout edit (Cmd+Z)"
+                    onClick={handleUndo}
+                  >
+                    ↶ Undo
+                  </button>
+                  <button
+                    type="button"
+                    class="studio-btn !min-block-size-0 !py-1.5 text-xs"
+                    disabled={issueHistory().future.length === 0 || !issue()}
+                    title="Redo layout edit (Cmd+Shift+Z)"
+                    onClick={handleRedo}
+                  >
+                    ↷ Redo
+                  </button>
+                </div>
               </div>
 
               {/* Validation Warnings */}
@@ -2018,6 +2470,29 @@ export default function MagazineStudio() {
                         Inspect: {getLayoutDefinition(p().type).label}
                       </p>
 
+                      {/* 1-Click Switch Layout */}
+                      <label class="block space-y-1 text-xs font-mono text-ink-muted">
+                        <span>Switch Layout</span>
+                        <select
+                          aria-label="Switch page layout"
+                          class="studio-select !text-xs"
+                          value={p().type}
+                          onChange={(e) =>
+                            handleSwitchPageLayout(
+                              e.currentTarget.value as MagazinePageType,
+                            )
+                          }
+                        >
+                          <For each={ADDABLE_PAGE_TYPES}>
+                            {(t) => (
+                              <option value={t}>
+                                {getLayoutDefinition(t).label}
+                              </option>
+                            )}
+                          </For>
+                        </select>
+                      </label>
+
                       {/* Editable Text Fields */}
                       {"title" in p() ? (
                         <label class="block space-y-1 text-xs font-mono text-ink-muted">
@@ -2112,52 +2587,83 @@ export default function MagazineStudio() {
                         </label>
                       ) : null}
 
-                      {/* Swap Photo Slots */}
+                      {/* Visual Photo Slot Picker */}
                       <Show when={photoSlots().length > 0}>
                         <div class="space-y-2">
                           <p class="font-mono text-[11px] uppercase tracking-wider text-ink-muted">
                             Photo Slots
                           </p>
                           <For each={photoSlots()}>
-                            {(slot) => (
-                              <label class="block space-y-1 text-xs">
-                                <span class="font-mono text-ink-muted">
-                                  {slot.label}
-                                </span>
-                                <select
-                                  class="studio-select !text-xs"
-                                  value={
-                                    activePhotos().find(
-                                      (ap) => ap.previewUrl === slot.photo.src,
-                                    )?.filename ?? ""
-                                  }
-                                  onChange={(e) => {
-                                    const chosen = photos().find(
-                                      (ph) => ph.filename === e.currentTarget.value,
-                                    )
-                                    if (!chosen) return
-                                    const replacement =
-                                      studioEntryToMagazinePhoto(chosen)
-                                    updateSelectedPage((curr) =>
-                                      replacePhotoSlotOnPage(
-                                        curr,
-                                        slot.key,
-                                        replacement,
-                                      ),
-                                    )
-                                  }}
-                                >
-                                  <option value="">(Keep current photo)</option>
-                                  <For each={activePhotos()}>
-                                    {(ap) => (
-                                      <option value={ap.filename}>
-                                        {ap.filename} ({ap.shape})
-                                      </option>
-                                    )}
-                                  </For>
-                                </select>
-                              </label>
-                            )}
+                            {(slot) => {
+                              const currentFilename = () =>
+                                extractNormalizedPhotoFilename(slot.photo.src)
+                              const matchedEntry = () => {
+                                const name = currentFilename()
+                                return name
+                                  ? photos().find((ph) => ph.filename === name)
+                                  : undefined
+                              }
+                              const thumbSrc = () =>
+                                matchedEntry()?.thumbUrl ?? slot.photo.src
+
+                              return (
+                                <div class="studio-slot-row">
+                                  <img
+                                    src={thumbSrc()}
+                                    alt={slot.photo.alt || slot.label}
+                                    class="studio-slot-thumb"
+                                    style={{
+                                      "object-position": `${slot.photo.x ?? 50}% ${slot.photo.y ?? 50}%`,
+                                    }}
+                                    loading="lazy"
+                                  />
+                                  <div class="min-w-0 space-y-1">
+                                    <div class="flex items-center justify-between gap-1 text-xs">
+                                      <span class="font-mono text-ink-muted">
+                                        {slot.label}
+                                      </span>
+                                      <span
+                                        class="font-mono text-[11px] text-ink truncate"
+                                        title={currentFilename() ?? slot.photo.src}
+                                      >
+                                        {currentFilename() ?? "Unassigned"}
+                                      </span>
+                                    </div>
+                                    <div class="flex items-center gap-1.5">
+                                      <button
+                                        type="button"
+                                        class="studio-btn !min-block-size-0 !py-1 !px-2 text-[11px] flex-1"
+                                        onClick={() =>
+                                          openPhotoPicker(
+                                            slot.key,
+                                            slot.label,
+                                            slot.photo.src,
+                                          )
+                                        }
+                                      >
+                                        Choose Photo…
+                                      </button>
+                                      <Show when={currentFilename()}>
+                                        {(name) => (
+                                          <button
+                                            type="button"
+                                            class="studio-btn !min-block-size-0 !py-1 !px-2 text-[11px]"
+                                            onClick={() =>
+                                              void handleOpenExternal(
+                                                name(),
+                                                "affinity",
+                                              )
+                                            }
+                                          >
+                                            Affinity
+                                          </button>
+                                        )}
+                                      </Show>
+                                    </div>
+                                  </div>
+                                </div>
+                              )
+                            }}
                           </For>
                         </div>
                       </Show>
@@ -2413,7 +2919,173 @@ export default function MagazineStudio() {
                         </For>
                       </div>
                     </div>
+
+                    <div class="flex flex-wrap items-center gap-2 pt-1 border-t border-border">
+                      <button
+                        type="button"
+                        class="studio-btn !min-block-size-0 !py-1.5 !px-3 text-xs flex-1"
+                        onClick={() =>
+                          void handleOpenExternal(p().filename, "affinity")
+                        }
+                      >
+                        Edit in Affinity
+                      </button>
+                      <button
+                        type="button"
+                        class="studio-btn !min-block-size-0 !py-1.5 !px-3 text-xs flex-1"
+                        onClick={() =>
+                          void handleOpenExternal(p().filename, "finder")
+                        }
+                      >
+                        Reveal in Finder
+                      </button>
+                    </div>
                   </div>
+                </div>
+              </div>
+            )
+          }}
+        </Show>
+      </dialog>
+
+      {/* Native <dialog closedby="any"> Visual Thumbnail Photo Picker */}
+      <dialog
+        ref={pickerDialogRef}
+        closedby="any"
+        class="studio-picker-dialog"
+        aria-labelledby={pickerTitleId}
+        onClose={() => setPickerTarget(null)}
+      >
+        <Show when={pickerTarget()}>
+          {(targetAccessor) => {
+            const target = () => targetAccessor()
+            return (
+              <div class="flex flex-col overflow-y-auto">
+                <div class="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 border-b border-border bg-surface-elevated">
+                  <div class="space-y-0.5">
+                    <h2
+                      id={pickerTitleId}
+                      class="font-serif text-lg font-medium text-ink"
+                    >
+                      Choose Photo · {target().slotLabel}
+                    </h2>
+                    <p class="font-mono text-xs text-ink-muted">
+                      Unused photos appear first. Badges show current print page
+                      placements.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    class="studio-btn !min-block-size-0 !py-1 !px-2.5 text-xs"
+                    onClick={() => pickerDialogRef?.close()}
+                  >
+                    Close
+                  </button>
+                </div>
+
+                <div class="p-5 space-y-4">
+                  <div class="flex flex-wrap items-center justify-between gap-3">
+                    <div class="filter-pill-row">
+                      <For
+                        each={[
+                          { id: "all", label: "All" },
+                          { id: "unused", label: "Unused" },
+                          { id: "fav", label: "Favorites" },
+                        ] as const}
+                      >
+                        {(pill) => (
+                          <button
+                            type="button"
+                            class="studio-tag-pill"
+                            aria-pressed={
+                              pickerFilter() === pill.id ? "true" : "false"
+                            }
+                            onClick={() => setPickerFilter(pill.id)}
+                          >
+                            {pill.label}
+                          </button>
+                        )}
+                      </For>
+                    </div>
+
+                    <input
+                      type="search"
+                      class="studio-input !w-auto min-w-[14rem] !py-1 !text-xs"
+                      placeholder="Search filename, place, caption…"
+                      aria-label="Filter photos in picker"
+                      value={pickerQuery()}
+                      onInput={(e) => setPickerQuery(e.currentTarget.value)}
+                    />
+                  </div>
+
+                  <Show
+                    when={pickerCandidates().length > 0}
+                    fallback={
+                      <p class="text-sm text-ink-muted py-6 text-center">
+                        No matching photos for the current filter.
+                      </p>
+                    }
+                  >
+                    <div class="studio-picker-grid">
+                      <For each={pickerCandidates()}>
+                        {(candidate) => {
+                          const usedPages = () =>
+                            photoUsageMap().get(candidate.filename) ?? []
+                          const isCurrent = () =>
+                            target().currentFilename === candidate.filename
+                          return (
+                            <button
+                              type="button"
+                              class={`studio-picker-card ${
+                                isCurrent() ? "studio-picker-card--current" : ""
+                              }`}
+                              onClick={() => applyPickerPhoto(candidate)}
+                            >
+                              <div class="aspect-[4/3] w-full overflow-hidden rounded bg-surface">
+                                <img
+                                  src={candidate.thumbUrl}
+                                  alt={candidate.caption ?? candidate.filename}
+                                  class="w-full h-full object-cover block"
+                                  style={{
+                                    "object-position": `${candidate.focalPoint.x}% ${candidate.focalPoint.y}%`,
+                                  }}
+                                  loading="lazy"
+                                />
+                              </div>
+                              <div class="flex items-center justify-between gap-1 w-full">
+                                <span
+                                  class="font-mono text-[11px] text-ink truncate"
+                                  title={candidate.filename}
+                                >
+                                  {candidate.filename}
+                                </span>
+                                <Show
+                                  when={usedPages().length > 0}
+                                  fallback={
+                                    <span class="studio-usage-badge shrink-0">
+                                      Unused
+                                    </span>
+                                  }
+                                >
+                                  <span class="studio-usage-badge studio-usage-badge--used shrink-0">
+                                    {usedPages()
+                                      .map((n) => `p.${n}`)
+                                      .join(", ")}
+                                  </span>
+                                </Show>
+                              </div>
+                              <div class="flex items-center justify-between gap-1 text-[10px] font-mono text-ink-muted w-full">
+                                <span class="uppercase">{candidate.shape}</span>
+                                <span class="truncate">
+                                  {candidate.place ?? candidate.caption ?? ""}
+                                </span>
+                              </div>
+                            </button>
+                          )
+                        }}
+                      </For>
+                    </div>
+                  </Show>
                 </div>
               </div>
             )
