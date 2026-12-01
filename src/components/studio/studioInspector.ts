@@ -1,4 +1,5 @@
 import type {
+  LayoutCategory,
   MagazineIssue,
   MagazinePage,
   MagazinePageType,
@@ -11,6 +12,7 @@ import {
   assertNever,
   computePageSlots,
   createPlaceholderPhoto,
+  getLayoutDefinition,
   isPlaceholderPhoto,
 } from "../../lib/magazine/index.ts"
 
@@ -173,6 +175,67 @@ export const INTERIOR_CYCLE_PAGE_TYPES: readonly MagazinePageType[] = [
   "contents",
   "colophon",
 ] as const
+
+const LAYOUT_SLOT_COUNT_LABEL: Readonly<Record<MagazinePageType, string>> = {
+  cover: "1p",
+  contents: "0–1p",
+  story: "1p",
+  spread: "2 pages",
+  "full-bleed": "1p",
+  opener: "1p",
+  hero: "3–4p",
+  "hero-side": "3–4p",
+  mosaic: "5p",
+  "photo-grid": "4p",
+  framed: "1p",
+  duo: "2p",
+  "field-notes": "2–4p",
+  "best-worst": "0–3p",
+  loved: "4–6p",
+  glance: "0–1p",
+  route: "0–1p",
+  quote: "0–1p",
+  colophon: "0–1p",
+  "back-cover": "1p",
+  blank: "0p",
+  strips: "2–4p",
+  bands: "2–3p",
+  tiles: "4–9p",
+  inset: "2p",
+  bordered: "1p",
+  pair: "2p",
+  scrapbook: "3–5p",
+  justified: "4–9p",
+}
+
+export function getLayoutPickerBadge(type: MagazinePageType): string {
+  const def = getLayoutDefinition(type)
+  const slotLabel = LAYOUT_SLOT_COUNT_LABEL[type]
+  return def.pageSpan === 2 ? slotLabel : `${def.weight} · ${slotLabel}`
+}
+
+export function filterLayoutPickerTypes(
+  category: "all" | LayoutCategory,
+  query: string,
+): readonly MagazinePageType[] {
+  const tokens = query
+    .trim()
+    .toLowerCase()
+    .split(/\s+/)
+    .filter((token) => token.length > 0)
+
+  return ADDABLE_PAGE_TYPES.filter((type) => {
+    const def = getLayoutDefinition(type)
+    if (category !== "all" && def.category !== category) {
+      return false
+    }
+    if (tokens.length === 0) {
+      return true
+    }
+    const haystack = `${def.label} ${def.type} ${def.weight} ${def.category} ${def.description}`.toLowerCase()
+    return tokens.every((token) => haystack.includes(token))
+  })
+}
 
 export function studioEntryToMagazinePhoto(entry: StudioPhotoEntry): MagazinePhoto {
   return {

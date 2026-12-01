@@ -558,9 +558,143 @@ dialog.studio-picker-dialog:modal {
   font-weight: 600;
 }
 
+/* Visual Layout Trigger Buttons (Sidebar Row, Stage Bar, Page Inspector) */
+.studio-layout-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-inline-size: 0;
+  padding: 0.25rem 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 0.45rem;
+  background-color: var(--bg);
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+
+.studio-layout-trigger:hover,
+.studio-layout-trigger:focus-visible {
+  border-color: var(--accent);
+  outline: none;
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.studio-layout-trigger--compact {
+  inline-size: 100%;
+  justify-content: space-between;
+  padding: 0.2rem 0.45rem;
+}
+
+.studio-layout-trigger--inspector {
+  inline-size: 100%;
+  justify-content: space-between;
+  padding: 0.4rem 0.6rem;
+  background-color: var(--surface);
+}
+
+.studio-layout-trigger-thumb {
+  inline-size: 1.2rem;
+  block-size: 1.55rem;
+  flex-shrink: 0;
+  display: block;
+}
+
+.studio-layout-trigger-thumb--lg {
+  inline-size: 1.55rem;
+  block-size: 2rem;
+}
+
+/* Visual Layout Thumbnail Picker Modal Dialog */
+dialog.studio-layout-picker-dialog:modal {
+  inline-size: min(96dvw, 72rem);
+  max-block-size: min(90dvh, 54rem);
+  border: 1px solid var(--border);
+  overscroll-behavior: contain;
+}
+
+dialog.studio-layout-picker-dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+.studio-layout-picker-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+
+@media (min-width: 600px) {
+  .studio-layout-picker-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 900px) {
+  .studio-layout-picker-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 1140px) {
+  .studio-layout-picker-grid {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+}
+
+.studio-layout-picker-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  padding: 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: 0.65rem;
+  background-color: var(--surface-elevated);
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+
+.studio-layout-picker-card:hover,
+.studio-layout-picker-card:focus-visible {
+  border-color: var(--accent);
+  outline: none;
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.studio-layout-picker-card[aria-pressed="true"],
+.studio-layout-picker-card--current {
+  border-color: var(--accent);
+  background-color: var(--accent-soft);
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--accent) 45%, transparent);
+}
+
+.studio-layout-picker-thumb {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.45rem;
+  border-radius: 0.45rem;
+  background-color: var(--surface);
+  border: 1px solid color-mix(in oklab, var(--border) 75%, transparent);
+}
+
+.studio-layout-picker-svg {
+  inline-size: 4.5rem;
+  block-size: auto;
+  aspect-ratio: 85 / 110;
+  display: block;
+}
+
 @media (prefers-reduced-motion: no-preference) {
   .studio-photo-card,
-  .studio-picker-card {
-    transition: border-color 140ms ease, box-shadow 140ms ease;
+  .studio-picker-card,
+  .studio-layout-trigger,
+  .studio-layout-picker-card {
+    transition: border-color 140ms ease, box-shadow 140ms ease, transform 140ms ease;
+  }
+
+  .studio-layout-picker-card:hover {
+    transform: translateY(-1px);
   }
 }

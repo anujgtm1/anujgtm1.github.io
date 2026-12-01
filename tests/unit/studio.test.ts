@@ -33,14 +33,18 @@ import {
   createDefaultPageForType,
   createIssueHistory,
   cyclePageLayout,
+  filterLayoutPickerTypes,
+  getLayoutPickerBadge,
   pushIssueHistory,
   redoIssueHistory,
   switchPageLayout,
   undoIssueHistory,
 } from "../../src/components/studio/studioInspector.ts"
 import {
+  MAGAZINE_PAGE_TYPES,
   createPlaceholderPhoto,
   exportIssueToTypst,
+  getLayoutDefinition,
   isPlaceholderPhoto,
 } from "../../src/lib/magazine/index.ts"
 
@@ -751,4 +755,45 @@ test("cyclePageLayout steps forward/backward through interior layouts, preserves
     fromBlankPrev.type,
     INTERIOR_CYCLE_PAGE_TYPES[INTERIOR_CYCLE_PAGE_TYPES.length - 1],
   )
+})
+
+test("filterLayoutPickerTypes returns all 29 types, filters all 4 categories, and matches keyword searches", () => {
+  const all = filterLayoutPickerTypes("all", "")
+  assert.equal(all.length, 29)
+  assert.equal(new Set(all).size, 29)
+  for (const type of MAGAZINE_PAGE_TYPES) {
+    assert.ok(all.includes(type), `Expected ${type} in picker list`)
+    assert.ok(getLayoutPickerBadge(type).length > 0)
+  }
+
+  for (const category of [
+    "photo",
+    "picture-only",
+    "article",
+    "structure",
+  ] as const) {
+    const filtered = filterLayoutPickerTypes(category, "")
+    assert.ok(filtered.length > 0, `Category ${category} should not be empty`)
+    for (const type of filtered) {
+      assert.equal(getLayoutDefinition(type).category, category)
+    }
+  }
+
+  const mosaicResults = filterLayoutPickerTypes("all", "mosaic")
+  assert.deepEqual(mosaicResults, ["mosaic"])
+
+  const spreadResults = filterLayoutPickerTypes("all", "spread")
+  assert.ok(spreadResults.includes("spread"))
+  assert.equal(getLayoutPickerBadge("spread"), "2 pages")
+
+  const quietResults = filterLayoutPickerTypes("all", "quiet")
+  assert.ok(quietResults.includes("framed"))
+
+  const lightResults = filterLayoutPickerTypes("all", "light")
+  assert.ok(lightResults.includes("framed"))
+  assert.ok(lightResults.includes("story"))
+  assert.ok(!lightResults.includes("cover"))
+
+  const emptyResults = filterLayoutPickerTypes("article", "mosaic")
+  assert.deepEqual(emptyResults, [])
 })

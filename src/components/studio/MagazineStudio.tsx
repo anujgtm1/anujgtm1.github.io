@@ -10,6 +10,7 @@ import {
 } from "solid-js"
 import {
   MAGAZINE_SCHEMA_VERSION,
+  type LayoutCategory,
   type MagazineIssue,
   type MagazinePage,
   type MagazinePageType,
@@ -37,7 +38,6 @@ import {
   exportIssueToTypst,
   generateAutoIssue,
   getLayoutDefinition,
-  isMagazinePageType,
   isPlaceholderPhoto,
   isTravelRegion,
   normalizeAutoLayoutVariation,
@@ -48,8 +48,8 @@ import {
   type MagazineValidationWarning,
 } from "../../lib/magazine"
 import { MagazineReader } from "../magazine"
+import { LayoutThumbnail } from "./LayoutThumbnail"
 import {
-  ADDABLE_PAGE_TYPES,
   type IssueHistory,
   buildPhotoUsageMap,
   buildStudioTypstPhotoMap,
@@ -57,7 +57,9 @@ import {
   createIssueHistory,
   cyclePageLayout,
   extractNormalizedPhotoFilename,
+  filterLayoutPickerTypes,
   getEditablePhotoSlots,
+  getLayoutPickerBadge,
   pushIssueHistory,
   redoIssueHistory,
   refreshPhotoVersionInIssue,
@@ -74,6 +76,11 @@ import "../../styles/studio.css"
 type StudioTabId = "curate" | "brief" | "layout"
 type PhotoFilterId = "all" | "active" | "fav" | "featured" | "skipped"
 type PickerFilterId = "all" | "unused" | "fav"
+type LayoutPickerFilterId = "all" | LayoutCategory
+
+type LayoutPickerTarget =
+  | { readonly mode: "switch"; readonly pageIndex: number }
+  | { readonly mode: "add" }
 
 type PickerTarget = {
   readonly pageIndex: number
@@ -132,6 +139,17 @@ const PHOTO_FILTERS: readonly { readonly id: PhotoFilterId; readonly label: stri
 ] as const
 
 const TARGET_PAGE_OPTIONS = [8, 12, 16, 20, 24] as const
+
+const LAYOUT_PICKER_CATEGORIES: readonly {
+  readonly id: LayoutPickerFilterId
+  readonly label: string
+}[] = [
+  { id: "all", label: "All" },
+  { id: "photo", label: "Photo" },
+  { id: "picture-only", label: "Picture-Only" },
+  { id: "article", label: "Articles" },
+  { id: "structure", label: "Structure" },
+] as const
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null
@@ -215,6 +233,7 @@ export default function MagazineStudio() {
   const tabBaseId = createUniqueId()
   const focalTitleId = createUniqueId()
   const pickerTitleId = createUniqueId()
+  const layoutPickerTitleId = createUniqueId()
   const previewTitleId = createUniqueId()
   const publishConfirmTitleId = createUniqueId()
 
@@ -238,7 +257,6 @@ export default function MagazineStudio() {
   )
 
   const [selectedPageIndex, setSelectedPageIndex] = createSignal(0)
-  const [addPageType, setAddPageType] = createSignal<MagazinePageType>("full-bleed")
   const [printSheet, setPrintSheet] = createSignal("letter")
   const [fillPlaceholders, setFillPlaceholders] = createSignal(true)
   const [layoutVariation, setLayoutVariation] =
@@ -261,10 +279,18 @@ export default function MagazineStudio() {
   const [pickerFilter, setPickerFilter] = createSignal<PickerFilterId>("all")
   const [pickerQuery, setPickerQuery] = createSignal("")
 
+  // Visual Layout Thumbnail Picker Modal State
+  const [layoutPickerTarget, setLayoutPickerTarget] =
+    createSignal<LayoutPickerTarget | null>(null)
+  const [layoutPickerCategory, setLayoutPickerCategory] =
+    createSignal<LayoutPickerFilterId>("all")
+  const [layoutPickerQuery, setLayoutPickerQuery] = createSignal("")
+
   let curateGridRef: HTMLDivElement | undefined
   let focalDialogRef: HTMLDialogElement | undefined
   let focalStageRef: HTMLDivElement | undefined
   let pickerDialogRef: HTMLDialogElement | undefined
+  let layoutPickerDialogRef: HTMLDialogElement | undefined
   let previewDialogRef: HTMLDialogElement | undefined
   let publishConfirmDialogRef: HTMLDialogElement | undefined
   let saveTimer: ReturnType<typeof setTimeout> | undefined
@@ -309,6 +335,8 @@ export default function MagazineStudio() {
 
     const cleanupFocalFallback = registerDialogLightDismissFallback(focalDialogRef)
     const cleanupPickerFallback = registerDialogLightDismissFallback(pickerDialogRef)
+    const cleanupLayoutPickerFallback =
+      registerDialogLightDismissFallback(layoutPickerDialogRef)
     const cleanupPreviewFallback = registerDialogLightDismissFallback(previewDialogRef)
     const cleanupPublishConfirmFallback = registerDialogLightDismissFallback(publishConfirmDialogRef)
 
@@ -317,6 +345,7 @@ export default function MagazineStudio() {
       if (
         focalDialogRef?.open ||
         pickerDialogRef?.open ||
+        layoutPickerDialogRef?.open ||
         previewDialogRef?.open ||
         publishConfirmDialogRef?.open
       ) {
@@ -422,6 +451,7 @@ export default function MagazineStudio() {
       window.removeEventListener("keydown", onWindowKeyDown)
       cleanupFocalFallback?.()
       cleanupPickerFallback?.()
+      cleanupLayoutPickerFallback?.()
       cleanupPreviewFallback?.()
       cleanupPublishConfirmFallback?.()
     })
@@ -1178,10 +1208,10 @@ export default function MagazineStudio() {
     setSelectedPageIndex((prev) => Math.max(0, Math.min(prev, current.pages.length - 2)))
   }
 
-  function addPageAtSelection() {
+  function handleAddPage(type: MagazinePageType) {
     const currentBrief = brief()
     if (!currentBrief) return
-    const nextPage = createDefaultPageForType(addPageType(), photos(), currentBrief)
+    const nextPage = createDefaultPageForType(type, photos(), currentBrief)
     const current = issue()
     if (!current) {
       setIssue({
@@ -1206,6 +1236,30 @@ export default function MagazineStudio() {
       ...pages.slice(insertAt),
     ])
     setSelectedPageIndex(insertAt)
+  }
+
+  const filteredLayoutPickerTypes = createMemo(() =>
+    filterLayoutPickerTypes(layoutPickerCategory(), layoutPickerQuery()),
+  )
+
+  function openLayoutPicker(target: LayoutPickerTarget) {
+    setLayoutPickerTarget(target)
+    setLayoutPickerCategory("all")
+    setLayoutPickerQuery("")
+    if (layoutPickerDialogRef && !layoutPickerDialogRef.open) {
+      layoutPickerDialogRef.showModal()
+    }
+  }
+
+  function applyLayoutPickerChoice(type: MagazinePageType) {
+    const target = layoutPickerTarget()
+    if (!target) return
+    if (target.mode === "switch") {
+      handleSwitchPageLayout(type, target.pageIndex)
+    } else {
+      handleAddPage(type)
+    }
+    layoutPickerDialogRef?.close()
   }
 
   function updateSelectedPage(updater: (page: MagazinePage) => MagazinePage) {
@@ -2853,7 +2907,7 @@ export default function MagazineStudio() {
                                 aria-label="Previous layout for selected page"
                                 title={
                                   isCoverLocked()
-                                    ? "Cover / Back Cover stay locked; use dropdown to override"
+                                    ? "Cover / Back Cover stay locked; use layout picker to override"
                                     : "Previous layout"
                                 }
                                 disabled={isCoverLocked()}
@@ -2863,32 +2917,37 @@ export default function MagazineStudio() {
                               >
                                 ‹
                               </button>
-                              <select
-                                aria-label="Inline shift page layout"
-                                class="studio-select !py-0.5 !px-2 !text-[11px]"
-                                value={slot.type}
-                                onChange={(e) => {
-                                  const next = e.currentTarget.value
-                                  if (isMagazinePageType(next)) {
-                                    handleSwitchPageLayout(next, slot.pageIndex)
-                                  }
-                                }}
+                              <button
+                                type="button"
+                                class="studio-layout-trigger studio-layout-trigger--compact"
+                                aria-label={`Choose layout for ${label()}, currently ${def().label}`}
+                                onClick={() =>
+                                  openLayoutPicker({
+                                    mode: "switch",
+                                    pageIndex: slot.pageIndex,
+                                  })
+                                }
                               >
-                                <For each={ADDABLE_PAGE_TYPES}>
-                                  {(t) => (
-                                    <option value={t}>
-                                      {getLayoutDefinition(t).label}
-                                    </option>
-                                  )}
-                                </For>
-                              </select>
+                                <span class="flex items-center gap-1.5 min-w-0">
+                                  <LayoutThumbnail
+                                    type={slot.type}
+                                    class="studio-layout-trigger-thumb"
+                                  />
+                                  <span class="text-[11px] font-medium text-ink truncate">
+                                    {def().label}
+                                  </span>
+                                </span>
+                                <span class="font-mono text-[10px] uppercase tracking-wider text-accent shrink-0">
+                                  Pick…
+                                </span>
+                              </button>
                               <button
                                 type="button"
                                 class="studio-btn !min-block-size-0 !py-0.5 !px-2 text-xs"
                                 aria-label="Next layout for selected page"
                                 title={
                                   isCoverLocked()
-                                    ? "Cover / Back Cover stay locked; use dropdown to override"
+                                    ? "Cover / Back Cover stay locked; use layout picker to override"
                                     : "Next layout"
                                 }
                                 disabled={isCoverLocked()}
@@ -2907,27 +2966,13 @@ export default function MagazineStudio() {
                 </div>
 
                 {/* Add Page Control */}
-                <div class="flex items-center gap-2 pt-1">
-                  <select
-                    aria-label="Layout type for new page"
-                    class="studio-select !text-xs flex-1"
-                    value={addPageType()}
-                    onChange={(e) =>
-                      setAddPageType(e.currentTarget.value as MagazinePageType)
-                    }
-                  >
-                    <For each={ADDABLE_PAGE_TYPES}>
-                      {(t) => (
-                        <option value={t}>{getLayoutDefinition(t).label}</option>
-                      )}
-                    </For>
-                  </select>
+                <div class="pt-1">
                   <button
                     type="button"
-                    class="studio-btn !py-1.5 text-xs"
-                    onClick={addPageAtSelection}
+                    class="studio-btn w-full !py-1.5 text-xs"
+                    onClick={() => openLayoutPicker({ mode: "add" })}
                   >
-                    + Add Page
+                    + Add Page…
                   </button>
                 </div>
               </div>
@@ -2944,28 +2989,34 @@ export default function MagazineStudio() {
                         Inspect: {getLayoutDefinition(p().type).label}
                       </p>
 
-                      {/* 1-Click Switch Layout */}
-                      <label class="block space-y-1 text-xs font-mono text-ink-muted">
+                      {/* Visual Switch Layout Trigger */}
+                      <div class="space-y-1 text-xs font-mono text-ink-muted">
                         <span>Switch Layout</span>
-                        <select
-                          aria-label="Switch page layout"
-                          class="studio-select !text-xs"
-                          value={p().type}
-                          onChange={(e) =>
-                            handleSwitchPageLayout(
-                              e.currentTarget.value as MagazinePageType,
-                            )
+                        <button
+                          type="button"
+                          aria-label="Browse all 29 layouts to switch page layout"
+                          class="studio-layout-trigger studio-layout-trigger--inspector"
+                          onClick={() =>
+                            openLayoutPicker({
+                              mode: "switch",
+                              pageIndex: selectedPageIndex(),
+                            })
                           }
                         >
-                          <For each={ADDABLE_PAGE_TYPES}>
-                            {(t) => (
-                              <option value={t}>
-                                {getLayoutDefinition(t).label}
-                              </option>
-                            )}
-                          </For>
-                        </select>
-                      </label>
+                          <span class="flex items-center gap-2 min-w-0">
+                            <LayoutThumbnail
+                              type={p().type}
+                              class="studio-layout-trigger-thumb studio-layout-trigger-thumb--lg"
+                            />
+                            <span class="font-sans text-xs font-medium text-ink truncate">
+                              {getLayoutDefinition(p().type).label}
+                            </span>
+                          </span>
+                          <span class="font-mono text-[10px] uppercase tracking-wider text-accent shrink-0">
+                            Browse All 29 Layouts…
+                          </span>
+                        </button>
+                      </div>
 
                       {/* Editable Text Fields */}
                       {"title" in p() ? (
@@ -3204,7 +3255,7 @@ export default function MagazineStudio() {
                                 aria-label="Previous active page layout"
                                 title={
                                   isCoverLocked()
-                                    ? "Cover / Back Cover stay locked; use dropdown to override"
+                                    ? "Cover / Back Cover stay locked; use layout picker to override"
                                     : "Previous page layout"
                                 }
                                 disabled={isCoverLocked()}
@@ -3212,32 +3263,35 @@ export default function MagazineStudio() {
                               >
                                 ‹
                               </button>
-                              <select
-                                aria-label="Active page layout"
-                                class="studio-select !py-1 !text-xs"
-                                value={activePage().type}
-                                onChange={(e) => {
-                                  const next = e.currentTarget.value
-                                  if (isMagazinePageType(next)) {
-                                    handleSwitchPageLayout(next)
-                                  }
-                                }}
+                              <button
+                                type="button"
+                                class="studio-layout-trigger"
+                                aria-label={`Change active page layout, currently ${getLayoutDefinition(activePage().type).label}`}
+                                onClick={() =>
+                                  openLayoutPicker({
+                                    mode: "switch",
+                                    pageIndex: selectedPageIndex(),
+                                  })
+                                }
                               >
-                                <For each={ADDABLE_PAGE_TYPES}>
-                                  {(t) => (
-                                    <option value={t}>
-                                      {getLayoutDefinition(t).label}
-                                    </option>
-                                  )}
-                                </For>
-                              </select>
+                                <LayoutThumbnail
+                                  type={activePage().type}
+                                  class="studio-layout-trigger-thumb"
+                                />
+                                <span class="text-xs font-medium text-ink">
+                                  {getLayoutDefinition(activePage().type).label}
+                                </span>
+                                <span class="font-mono text-[10px] uppercase tracking-wider text-accent">
+                                  Change Layout
+                                </span>
+                              </button>
                               <button
                                 type="button"
                                 class="studio-btn !min-block-size-0 !py-1 !px-2 text-xs"
                                 aria-label="Next active page layout"
                                 title={
                                   isCoverLocked()
-                                    ? "Cover / Back Cover stay locked; use dropdown to override"
+                                    ? "Cover / Back Cover stay locked; use layout picker to override"
                                     : "Next page layout"
                                 }
                                 disabled={isCoverLocked()}
@@ -3650,6 +3704,151 @@ export default function MagazineStudio() {
                                   {candidate.place ?? candidate.caption ?? ""}
                                 </span>
                               </div>
+                            </button>
+                          )
+                        }}
+                      </For>
+                    </div>
+                  </Show>
+                </div>
+              </div>
+            )
+          }}
+        </Show>
+      </dialog>
+
+      {/* Native <dialog closedby="any"> Visual Layout Thumbnail Picker */}
+      <dialog
+        ref={layoutPickerDialogRef}
+        closedby="any"
+        class="studio-layout-picker-dialog"
+        aria-labelledby={layoutPickerTitleId}
+        onClose={() => setLayoutPickerTarget(null)}
+      >
+        <Show when={layoutPickerTarget()}>
+          {(targetAccessor) => {
+            const target = () => targetAccessor()
+            const targetSlot = () => {
+              const t = target()
+              if (t.mode !== "switch") return undefined
+              return pageSlots().find((s) => s.pageIndex === t.pageIndex)
+            }
+            const targetPageLabel = () => {
+              const slot = targetSlot()
+              if (slot) {
+                return slot.startPage === slot.endPage
+                  ? `p.${slot.startPage}`
+                  : `p.${slot.startPage}–${slot.endPage}`
+              }
+              const t = target()
+              return t.mode === "switch" ? `p.${t.pageIndex + 1}` : ""
+            }
+            const currentLayoutType = (): MagazinePageType | null => {
+              const t = target()
+              if (t.mode !== "switch") return null
+              return issue()?.pages[t.pageIndex]?.type ?? null
+            }
+
+            return (
+              <div class="flex flex-col min-h-0 overflow-y-auto">
+                <div class="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 border-b border-border bg-surface-elevated">
+                  <div class="space-y-0.5">
+                    <h2
+                      id={layoutPickerTitleId}
+                      class="font-serif text-lg font-medium text-ink"
+                    >
+                      {target().mode === "switch"
+                        ? `Choose Page Layout · ${targetPageLabel()}`
+                        : "Add New Page"}
+                    </h2>
+                    <p class="font-mono text-xs text-ink-muted">
+                      {target().mode === "switch"
+                        ? "Pick any of the 29 layouts. Existing photos and copy stay preserved."
+                        : "Pick a layout schematic to insert after the currently selected page."}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    class="studio-btn !min-block-size-0 !py-1 !px-2.5 text-xs"
+                    onClick={() => layoutPickerDialogRef?.close()}
+                  >
+                    Close
+                  </button>
+                </div>
+
+                <div class="p-5 space-y-4">
+                  <div class="flex flex-wrap items-center justify-between gap-3">
+                    <div class="filter-pill-row">
+                      <For each={LAYOUT_PICKER_CATEGORIES}>
+                        {(pill) => (
+                          <button
+                            type="button"
+                            class="studio-tag-pill"
+                            aria-pressed={
+                              layoutPickerCategory() === pill.id
+                                ? "true"
+                                : "false"
+                            }
+                            onClick={() => setLayoutPickerCategory(pill.id)}
+                          >
+                            {pill.label}
+                          </button>
+                        )}
+                      </For>
+                    </div>
+
+                    <input
+                      type="search"
+                      class="studio-input !w-auto min-w-[14rem] !py-1 !text-xs"
+                      placeholder="Search layout, weight, description…"
+                      aria-label="Filter layouts in picker"
+                      value={layoutPickerQuery()}
+                      onInput={(e) => setLayoutPickerQuery(e.currentTarget.value)}
+                    />
+                  </div>
+
+                  <Show
+                    when={filteredLayoutPickerTypes().length > 0}
+                    fallback={
+                      <p class="text-sm text-ink-muted py-6 text-center">
+                        No layouts match the current category or search query.
+                      </p>
+                    }
+                  >
+                    <div class="studio-layout-picker-grid">
+                      <For each={filteredLayoutPickerTypes()}>
+                        {(layoutType) => {
+                          const def = () => getLayoutDefinition(layoutType)
+                          const isCurrent = () =>
+                            currentLayoutType() === layoutType
+                          return (
+                            <button
+                              type="button"
+                              aria-pressed={isCurrent() ? "true" : "false"}
+                              class={`studio-layout-picker-card ${
+                                isCurrent()
+                                  ? "studio-layout-picker-card--current"
+                                  : ""
+                              }`}
+                              onClick={() => applyLayoutPickerChoice(layoutType)}
+                            >
+                              <div class="studio-layout-picker-thumb">
+                                <LayoutThumbnail
+                                  type={layoutType}
+                                  class="studio-layout-picker-svg"
+                                />
+                              </div>
+                              <div class="flex items-baseline justify-between gap-1.5 w-full">
+                                <span class="font-serif text-sm font-medium text-ink truncate">
+                                  {def().label}
+                                </span>
+                                <span class="font-mono text-[10px] text-ink-muted shrink-0">
+                                  {getLayoutPickerBadge(layoutType)}
+                                </span>
+                              </div>
+                              <p class="text-[11px] leading-snug text-ink-muted line-clamp-2">
+                                {def().description}
+                              </p>
                             </button>
                           )
                         }}
