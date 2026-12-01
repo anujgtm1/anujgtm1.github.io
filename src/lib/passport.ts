@@ -1,8 +1,5 @@
 import type {
-  ParkRegion,
   PassportBookModel,
-  PassportChapterId,
-  PassportChapterJump,
   PassportParkFilter,
   PassportSpread,
   ProjectedPark,
@@ -10,105 +7,168 @@ import type {
 } from "../types/index.ts"
 import { hashSeed } from "./parks.ts"
 
-type GeographicChapterId = Exclude<PassportChapterId, "cover" | "bio">
-
-type ChapterSpec = {
-  readonly id: GeographicChapterId
-  readonly label: string
-}
-
-const CHAPTER_ORDER: readonly ChapterSpec[] = [
-  { id: "west", label: "West" },
-  { id: "southwest", label: "Southwest" },
-  { id: "mountain-west", label: "Mountain West" },
-  { id: "midwest", label: "Midwest" },
-  { id: "east", label: "East" },
-  { id: "alaska-islands", label: "Alaska & Islands" },
-] as const
-
-const REGION_TO_CHAPTER: Readonly<Record<ParkRegion, GeographicChapterId>> = {
-  West: "west",
-  Southwest: "southwest",
-  "Mountain West": "mountain-west",
-  Midwest: "midwest",
-  East: "east",
-  Alaska: "alaska-islands",
-  "Pacific Islands": "alaska-islands",
-  Caribbean: "alaska-islands",
-}
-
-const STAMPS_PER_PAGE = 4
+const STAMPS_PER_PAGE = 2
 const STAMPS_PER_SPREAD = STAMPS_PER_PAGE * 2
 
-export function getPassportChapterId(region: ParkRegion): GeographicChapterId {
-  return REGION_TO_CHAPTER[region]
+const MONTH_INDEX_MAP: Readonly<Record<string, number>> = {
+  jan: 0,
+  january: 0,
+  feb: 1,
+  february: 1,
+  mar: 2,
+  march: 2,
+  apr: 3,
+  april: 3,
+  may: 4,
+  jun: 5,
+  june: 5,
+  jul: 6,
+  july: 6,
+  aug: 7,
+  august: 7,
+  sep: 8,
+  sept: 8,
+  september: 8,
+  oct: 9,
+  october: 9,
+  nov: 10,
+  november: 10,
+  dec: 11,
+  december: 11,
+}
+
+function validateUtcDate(year: number, monthIndex: number, day: number): number | null {
+  if (!Number.isInteger(year) || !Number.isInteger(monthIndex) || !Number.isInteger(day)) {
+    return null
+  }
+  if (monthIndex < 0 || monthIndex > 11 || day < 1 || day > 31) {
+    return null
+  }
+  const ms = Date.UTC(year, monthIndex, day)
+  const check = new Date(ms)
+  if (
+    check.getUTCFullYear() !== year ||
+    check.getUTCMonth() !== monthIndex ||
+    check.getUTCDate() !== day
+  ) {
+    return null
+  }
+  return ms
+}
+
+/**
+ * Parses a journal visit date string (e.g. "Oct 2024", "2024-10-14", "Jun 15, 2023", "2023")
+ * into a UTC timestamp in milliseconds, or null if missing or unparseable.
+ */
+export function parseVisitDateMs(visitedDate?: string): number | null {
+  if (!visitedDate) return null
+  const trimmed = visitedDate.trim()
+  if (!trimmed) return null
+
+  const yearOnly = /^(\d{4})$/.exec(trimmed)
+  if (yearOnly) {
+    return validateUtcDate(Number(yearOnly[1]), 0, 1)
+  }
+
+  const isoMatch = /^(\d{4})-(\d{1,2})(?:-(\d{1,2}))?$/.exec(trimmed)
+  if (isoMatch) {
+    const year = Number(isoMatch[1])
+    const monthIndex = Number(isoMatch[2]) - 1
+    const day = isoMatch[3] ? Number(isoMatch[3]) : 1
+    return validateUtcDate(year, monthIndex, day)
+  }
+
+  const monthYearMatch = /^([a-zA-Z]+)\.?\s+(\d{4})$/.exec(trimmed)
+  if (monthYearMatch) {
+    const monthIndex = MONTH_INDEX_MAP[monthYearMatch[1].toLowerCase()]
+    if (monthIndex === undefined) return null
+    return validateUtcDate(Number(monthYearMatch[2]), monthIndex, 1)
+  }
+
+  const monthDayYearMatch = /^([a-zA-Z]+)\.?\s+(\d{1,2}),?\s+(\d{4})$/.exec(trimmed)
+  if (monthDayYearMatch) {
+    const monthIndex = MONTH_INDEX_MAP[monthDayYearMatch[1].toLowerCase()]
+    if (monthIndex === undefined) return null
+    return validateUtcDate(Number(monthDayYearMatch[3]), monthIndex, Number(monthDayYearMatch[2]))
+  }
+
+  const dayMonthYearMatch = /^(\d{1,2})\s+([a-zA-Z]+)\.?,?\s+(\d{4})$/.exec(trimmed)
+  if (dayMonthYearMatch) {
+    const monthIndex = MONTH_INDEX_MAP[dayMonthYearMatch[2].toLowerCase()]
+    if (monthIndex === undefined) return null
+    return validateUtcDate(Number(dayMonthYearMatch[3]), monthIndex, Number(dayMonthYearMatch[1]))
+  }
+
+  return null
+}
+
+/**
+ * Orders parks for the Stamps Passport:
+ * 1. Visited parks with a valid visit date (oldest-to-newest, tie-break alphabetically)
+ * 2. Visited parks without a visit date yet (alphabetically)
+ * 3. Unvisited parks (alphabetically)
+ */
+export function sortParksChronologically(
+  parks: readonly ProjectedPark[],
+): readonly ProjectedPark[] {
+  return [...parks].sort((a, b) => {
+    if (a.visited !== b.visited) {
+      return a.visited ? -1 : 1
+    }
+
+    if (a.visited && b.visited) {
+      const msA = parseVisitDateMs(a.journal?.visitedDate)
+      const msB = parseVisitDateMs(b.journal?.visitedDate)
+      if (msA !== null && msB !== null) {
+        if (msA !== msB) return msA - msB
+        return a.name.localeCompare(b.name)
+      }
+      if (msA !== null) return -1
+      if (msB !== null) return 1
+    }
+
+    return a.name.localeCompare(b.name)
+  })
 }
 
 export function buildPassportBook(
   parks: readonly ProjectedPark[],
   filter: PassportParkFilter,
 ): PassportBookModel {
-  const filteredParks = filter === "visited" ? parks.filter((p) => p.visited) : [...parks]
-
-  const grouped = new Map<GeographicChapterId, ProjectedPark[]>()
-  for (const spec of CHAPTER_ORDER) {
-    grouped.set(spec.id, [])
-  }
-  for (const park of filteredParks) {
-    const chapterId = getPassportChapterId(park.region)
-    grouped.get(chapterId)?.push(park)
-  }
-  for (const list of grouped.values()) {
-    list.sort((a, b) => a.name.localeCompare(b.name))
-  }
+  const filteredParks = filter === "visited" ? parks.filter((p) => p.visited) : parks
+  const orderedParks = sortParksChronologically(filteredParks)
 
   const spreads: PassportSpread[] = [
     { kind: "cover", spreadIndex: 0 },
-    { kind: "bio", spreadIndex: 1, pageLeft: 1, pageRight: 2 },
+    {
+      kind: "inside-cover-first",
+      spreadIndex: 1,
+      pageRight: 1,
+      rightParks: orderedParks.slice(0, STAMPS_PER_PAGE),
+    },
   ]
 
-  const chapters: PassportChapterJump[] = [
-    { id: "cover", label: "Cover", spreadIndex: 0, parkCount: 0, visitedCount: 0 },
-    { id: "bio", label: "Bearer", spreadIndex: 1, parkCount: 0, visitedCount: 0 },
-  ]
-
-  let nextPage = 3
-
-  for (const spec of CHAPTER_ORDER) {
-    const chapterParks = grouped.get(spec.id) ?? []
-    if (chapterParks.length === 0) continue
-
-    chapters.push({
-      id: spec.id,
-      label: spec.label,
+  let nextPage = 2
+  for (let i = STAMPS_PER_PAGE; i < orderedParks.length; i += STAMPS_PER_SPREAD) {
+    const leftParks = orderedParks.slice(i, i + STAMPS_PER_PAGE)
+    const rightParks = orderedParks.slice(i + STAMPS_PER_PAGE, i + STAMPS_PER_SPREAD)
+    spreads.push({
+      kind: "stamps",
       spreadIndex: spreads.length,
-      parkCount: chapterParks.length,
-      visitedCount: chapterParks.filter((p) => p.visited).length,
+      pageLeft: nextPage,
+      pageRight: nextPage + 1,
+      leftParks,
+      rightParks,
     })
-
-    for (let i = 0; i < chapterParks.length; i += STAMPS_PER_SPREAD) {
-      const leftParks = chapterParks.slice(i, i + STAMPS_PER_PAGE)
-      const rightParks = chapterParks.slice(i + STAMPS_PER_PAGE, i + STAMPS_PER_SPREAD)
-      spreads.push({
-        kind: "stamps",
-        spreadIndex: spreads.length,
-        pageLeft: nextPage,
-        pageRight: nextPage + 1,
-        chapterId: spec.id,
-        chapterLabel: spec.label,
-        leftParks,
-        rightParks,
-      })
-      nextPage += 2
-    }
+    nextPage += 2
   }
 
   return {
     filter,
     spreads,
-    chapters,
-    totalParksInBook: filteredParks.length,
-    visitedParksInBook: filteredParks.filter((p) => p.visited).length,
+    orderedParks,
+    totalParksInBook: orderedParks.length,
+    visitedParksInBook: orderedParks.filter((p) => p.visited).length,
   }
 }
 

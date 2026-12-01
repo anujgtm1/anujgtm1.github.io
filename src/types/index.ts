@@ -47,8 +47,6 @@ export type {
 } from "./parks.ts"
 export type {
   PassportBookModel,
-  PassportChapterId,
-  PassportChapterJump,
   PassportParkFilter,
   PassportSpread,
   StampPlacement,

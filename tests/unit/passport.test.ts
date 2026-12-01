@@ -5,28 +5,78 @@ import {
   buildPassportBook,
   computeStackEdges,
   computeStampPlacement,
-  getPassportChapterId,
+  parseVisitDateMs,
+  sortParksChronologically,
 } from "../../src/lib/passport.ts"
-import type { ParkCode } from "../../src/types/parks.ts"
+import type { ParkCode, ProjectedPark } from "../../src/types/parks.ts"
 
-test("buildPassportBook covers all 64 parks in 'all' filter with sequential pages", () => {
+test("parseVisitDateMs parses valid date formats to UTC timestamps and rejects invalid inputs", () => {
+  assert.equal(parseVisitDateMs("Oct 2024"), Date.UTC(2024, 9, 1))
+  assert.equal(parseVisitDateMs("2024-10-14"), Date.UTC(2024, 9, 14))
+  assert.equal(parseVisitDateMs("Jun 15, 2023"), Date.UTC(2023, 5, 15))
+  assert.equal(parseVisitDateMs("15 Jun 2023"), Date.UTC(2023, 5, 15))
+  assert.equal(parseVisitDateMs("2023"), Date.UTC(2023, 0, 1))
+  assert.equal(parseVisitDateMs("  September 2022  "), Date.UTC(2022, 8, 1))
+
+  assert.equal(parseVisitDateMs(undefined), null)
+  assert.equal(parseVisitDateMs(""), null)
+  assert.equal(parseVisitDateMs("   "), null)
+  assert.equal(parseVisitDateMs("Spring"), null)
+  assert.equal(parseVisitDateMs("2024-13-01"), null)
+  assert.equal(parseVisitDateMs("2024-02-30"), null)
+})
+
+test("sortParksChronologically orders dated visited parks oldest-to-newest, then undated visited, then unvisited", () => {
+  const baseParks = getProjectedParks()
+  const yose = baseParks.find((p) => p.code === "YOSE")
+  const acad = baseParks.find((p) => p.code === "ACAD")
+  const zion = baseParks.find((p) => p.code === "ZION")
+  const crla = baseParks.find((p) => p.code === "CRLA")
+  const chis = baseParks.find((p) => p.code === "CHIS")
+  const dena = baseParks.find((p) => p.code === "DENA")
+
+  assert.ok(yose && acad && zion && crla && chis && dena)
+
+  const sample: readonly ProjectedPark[] = [
+    { ...dena, visited: false },
+    { ...zion, visited: true, journal: undefined },
+    { ...yose, visited: true, journal: { visitedDate: "Oct 2024" } },
+    { ...chis, visited: false },
+    { ...crla, visited: true, journal: { visitedDate: "2023" } },
+    { ...acad, visited: true, journal: { visitedDate: "2023" } },
+  ]
+
+  const sorted = sortParksChronologically(sample)
+  assert.deepEqual(
+    sorted.map((p) => p.code),
+    ["ACAD", "CRLA", "YOSE", "ZION", "CHIS", "DENA"],
+  )
+})
+
+test("buildPassportBook covers all 64 parks with inside-cover-first spread and 2 stamps per page", () => {
   const parks = getProjectedParks()
   const book = buildPassportBook(parks, "all")
 
   assert.equal(book.filter, "all")
   assert.equal(book.totalParksInBook, 64)
   assert.equal(book.visitedParksInBook, 50)
+  assert.equal(book.orderedParks.length, 64)
 
   assert.equal(book.spreads[0]?.kind, "cover")
-  assert.equal(book.spreads[1]?.kind, "bio")
-  if (book.spreads[1]?.kind === "bio") {
-    assert.equal(book.spreads[1].pageLeft, 1)
-    assert.equal(book.spreads[1].pageRight, 2)
+  assert.equal(book.spreads[1]?.kind, "inside-cover-first")
+  if (book.spreads[1]?.kind === "inside-cover-first") {
+    assert.equal(book.spreads[1].pageRight, 1)
+    assert.equal(book.spreads[1].rightParks.length, 2)
   }
 
   const seenCodes = new Set<ParkCode>()
-  let expectedPage = 3
+  if (book.spreads[1]?.kind === "inside-cover-first") {
+    for (const p of book.spreads[1].rightParks) {
+      seenCodes.add(p.code)
+    }
+  }
 
+  let expectedPage = 2
   for (let i = 2; i < book.spreads.length; i++) {
     const spread = book.spreads[i]
     assert.equal(spread.spreadIndex, i)
@@ -34,9 +84,8 @@ test("buildPassportBook covers all 64 parks in 'all' filter with sequential page
     if (spread.kind === "stamps") {
       assert.equal(spread.pageLeft, expectedPage)
       assert.equal(spread.pageRight, expectedPage + 1)
-      assert.ok(spread.leftParks.length <= 4)
-      assert.ok(spread.rightParks.length <= 4)
-      assert.ok(spread.leftParks.length > 0)
+      assert.ok(spread.leftParks.length >= 1 && spread.leftParks.length <= 2)
+      assert.ok(spread.rightParks.length <= 2)
       for (const p of [...spread.leftParks, ...spread.rightParks]) {
         assert.ok(!seenCodes.has(p.code), `Duplicate park ${p.code} in stamps book`)
         seenCodes.add(p.code)
@@ -46,17 +95,13 @@ test("buildPassportBook covers all 64 parks in 'all' filter with sequential page
   }
 
   assert.equal(seenCodes.size, 64, "Stamps book must include all 64 parks")
-  assert.deepEqual(
-    book.chapters.map((c) => c.id),
-    ["cover", "bio", "west", "southwest", "mountain-west", "midwest", "east", "alaska-islands"],
+  assert.ok(
+    !book.spreads.some((sp) => (sp.kind as string) === "bio"),
+    "Passport book must not include a bio spread",
   )
-  const chapterParkSum = book.chapters.reduce((acc, c) => acc + c.parkCount, 0)
-  const chapterVisitedSum = book.chapters.reduce((acc, c) => acc + c.visitedCount, 0)
-  assert.equal(chapterParkSum, 64)
-  assert.equal(chapterVisitedSum, 50)
 })
 
-test("buildPassportBook in 'visited' filter includes 50 visited parks and omits empty Alaska & Islands chapter", () => {
+test("buildPassportBook in 'visited' filter includes only 50 visited parks at 2 per page", () => {
   const parks = getProjectedParks()
   const book = buildPassportBook(parks, "visited")
 
@@ -65,7 +110,15 @@ test("buildPassportBook in 'visited' filter includes 50 visited parks and omits 
 
   const seenCodes = new Set<ParkCode>()
   for (const spread of book.spreads) {
-    if (spread.kind === "stamps") {
+    if (spread.kind === "inside-cover-first") {
+      assert.ok(spread.rightParks.length <= 2)
+      for (const p of spread.rightParks) {
+        assert.equal(p.visited, true)
+        seenCodes.add(p.code)
+      }
+    } else if (spread.kind === "stamps") {
+      assert.ok(spread.leftParks.length <= 2)
+      assert.ok(spread.rightParks.length <= 2)
       for (const p of [...spread.leftParks, ...spread.rightParks]) {
         assert.equal(p.visited, true)
         seenCodes.add(p.code)
@@ -74,41 +127,6 @@ test("buildPassportBook in 'visited' filter includes 50 visited parks and omits 
   }
 
   assert.equal(seenCodes.size, 50)
-  assert.ok(
-    !book.chapters.some((c) => c.id === "alaska-islands"),
-    "Empty Alaska & Islands chapter should be omitted in visited-only mode",
-  )
-
-  for (const jump of book.chapters) {
-    const targetSpread = book.spreads[jump.spreadIndex]
-    assert.ok(targetSpread, `Missing spread at index ${jump.spreadIndex} for ${jump.id}`)
-    if (jump.id !== "cover" && jump.id !== "bio") {
-      assert.equal(targetSpread.kind, "stamps")
-      if (targetSpread.kind === "stamps") {
-        assert.equal(targetSpread.chapterId, jump.id)
-      }
-    }
-  }
-})
-
-test("buildPassportBook sorts parks alphabetically within each geographic chapter", () => {
-  const parks = getProjectedParks()
-  const book = buildPassportBook(parks, "all")
-
-  const parksByChapter = new Map<string, string[]>()
-  for (const spread of book.spreads) {
-    if (spread.kind !== "stamps") continue
-    const list = parksByChapter.get(spread.chapterId) ?? []
-    for (const p of [...spread.leftParks, ...spread.rightParks]) {
-      list.push(p.name)
-    }
-    parksByChapter.set(spread.chapterId, list)
-  }
-
-  for (const [chapterId, names] of parksByChapter.entries()) {
-    const sorted = [...names].sort((a, b) => a.localeCompare(b))
-    assert.deepEqual(names, sorted, `Parks in chapter ${chapterId} must be alphabetical`)
-  }
 })
 
 test("computeStampPlacement is deterministic and stays within archival bounds", () => {
@@ -137,15 +155,4 @@ test("computeStackEdges stays bounded 0..8 across cover, middle, and final sprea
       assert.ok(edges.rightLayers >= 0 && edges.rightLayers <= 8)
     }
   }
-})
-
-test("getPassportChapterId maps every park region to its expected geographic chapter", () => {
-  assert.equal(getPassportChapterId("West"), "west")
-  assert.equal(getPassportChapterId("Southwest"), "southwest")
-  assert.equal(getPassportChapterId("Mountain West"), "mountain-west")
-  assert.equal(getPassportChapterId("Midwest"), "midwest")
-  assert.equal(getPassportChapterId("East"), "east")
-  assert.equal(getPassportChapterId("Alaska"), "alaska-islands")
-  assert.equal(getPassportChapterId("Pacific Islands"), "alaska-islands")
-  assert.equal(getPassportChapterId("Caribbean"), "alaska-islands")
 })

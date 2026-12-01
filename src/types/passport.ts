@@ -2,42 +2,22 @@ import type { ProjectedPark } from "./parks.ts"
 
 export type PassportParkFilter = "all" | "visited"
 
-export type PassportChapterId =
-  | "cover"
-  | "bio"
-  | "west"
-  | "southwest"
-  | "mountain-west"
-  | "midwest"
-  | "east"
-  | "alaska-islands"
-
-export type PassportChapterJump = {
-  readonly id: PassportChapterId
-  readonly label: string
-  readonly spreadIndex: number
-  readonly parkCount: number
-  readonly visitedCount: number
-}
-
 export type PassportSpread =
   | {
       readonly kind: "cover"
-      readonly spreadIndex: number
+      readonly spreadIndex: 0
     }
   | {
-      readonly kind: "bio"
-      readonly spreadIndex: number
-      readonly pageLeft: 1
-      readonly pageRight: 2
+      readonly kind: "inside-cover-first"
+      readonly spreadIndex: 1
+      readonly pageRight: 1
+      readonly rightParks: readonly ProjectedPark[]
     }
   | {
       readonly kind: "stamps"
       readonly spreadIndex: number
       readonly pageLeft: number
       readonly pageRight: number
-      readonly chapterId: PassportChapterId
-      readonly chapterLabel: string
       readonly leftParks: readonly ProjectedPark[]
       readonly rightParks: readonly ProjectedPark[]
     }
@@ -45,7 +25,7 @@ export type PassportSpread =
 export type PassportBookModel = {
   readonly filter: PassportParkFilter
   readonly spreads: readonly PassportSpread[]
-  readonly chapters: readonly PassportChapterJump[]
+  readonly orderedParks: readonly ProjectedPark[]
   readonly totalParksInBook: number
   readonly visitedParksInBook: number
 }

@@ -1269,7 +1269,7 @@ export default function UnifiedTravelAtlas(props: Props) {
 
         {/* U.S. STAMPS PASSPORT MODE */}
         <Show when={viewMode() === "passport"}>
-          <ParkPassportBook onSelectPark={openParkModal} />
+          <ParkPassportBook />
         </Show>
       </Show>
 
