@@ -7,7 +7,7 @@ import type {
 } from "../types/index.ts"
 import { hashSeed } from "./parks.ts"
 
-const STAMPS_PER_PAGE = 2
+export const STAMPS_PER_PAGE = 4
 const STAMPS_PER_SPREAD = STAMPS_PER_PAGE * 2
 
 const MONTH_INDEX_MAP: Readonly<Record<string, number>> = {

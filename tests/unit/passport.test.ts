@@ -53,7 +53,7 @@ test("sortParksChronologically orders dated visited parks oldest-to-newest, then
   )
 })
 
-test("buildPassportBook covers all 64 parks with inside-cover-first spread and 2 stamps per page", () => {
+test("buildPassportBook covers all 64 parks with inside-cover-first spread and 4 stamps per page", () => {
   const parks = getProjectedParks()
   const book = buildPassportBook(parks, "all")
 
@@ -66,7 +66,7 @@ test("buildPassportBook covers all 64 parks with inside-cover-first spread and 2
   assert.equal(book.spreads[1]?.kind, "inside-cover-first")
   if (book.spreads[1]?.kind === "inside-cover-first") {
     assert.equal(book.spreads[1].pageRight, 1)
-    assert.equal(book.spreads[1].rightParks.length, 2)
+    assert.equal(book.spreads[1].rightParks.length, 4)
   }
 
   const seenCodes = new Set<ParkCode>()
@@ -84,8 +84,8 @@ test("buildPassportBook covers all 64 parks with inside-cover-first spread and 2
     if (spread.kind === "stamps") {
       assert.equal(spread.pageLeft, expectedPage)
       assert.equal(spread.pageRight, expectedPage + 1)
-      assert.ok(spread.leftParks.length >= 1 && spread.leftParks.length <= 2)
-      assert.ok(spread.rightParks.length <= 2)
+      assert.ok(spread.leftParks.length >= 1 && spread.leftParks.length <= 4)
+      assert.ok(spread.rightParks.length <= 4)
       for (const p of [...spread.leftParks, ...spread.rightParks]) {
         assert.ok(!seenCodes.has(p.code), `Duplicate park ${p.code} in stamps book`)
         seenCodes.add(p.code)
@@ -101,7 +101,7 @@ test("buildPassportBook covers all 64 parks with inside-cover-first spread and 2
   )
 })
 
-test("buildPassportBook in 'visited' filter includes only 50 visited parks at 2 per page", () => {
+test("buildPassportBook in 'visited' filter includes only 50 visited parks at 4 per page", () => {
   const parks = getProjectedParks()
   const book = buildPassportBook(parks, "visited")
 
@@ -111,14 +111,14 @@ test("buildPassportBook in 'visited' filter includes only 50 visited parks at 2 
   const seenCodes = new Set<ParkCode>()
   for (const spread of book.spreads) {
     if (spread.kind === "inside-cover-first") {
-      assert.ok(spread.rightParks.length <= 2)
+      assert.ok(spread.rightParks.length <= 4)
       for (const p of spread.rightParks) {
         assert.equal(p.visited, true)
         seenCodes.add(p.code)
       }
     } else if (spread.kind === "stamps") {
-      assert.ok(spread.leftParks.length <= 2)
-      assert.ok(spread.rightParks.length <= 2)
+      assert.ok(spread.leftParks.length <= 4)
+      assert.ok(spread.rightParks.length <= 4)
       for (const p of [...spread.leftParks, ...spread.rightParks]) {
         assert.equal(p.visited, true)
         seenCodes.add(p.code)

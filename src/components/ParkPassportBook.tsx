@@ -13,6 +13,7 @@ import {
   hashSeed,
 } from "@lib/parks"
 import {
+  STAMPS_PER_PAGE,
   buildPassportBook,
   computeStackEdges,
   computeStampPlacement,
@@ -194,16 +195,13 @@ function WeatheredCancelInk(props: {
 
 function StampGridSlot(props: {
   readonly park: ProjectedPark
-  readonly slotIndex: number
   readonly idPrefix: string
   readonly onSelectPark: (park: ProjectedPark) => void
 }) {
   const placement = () => computeStampPlacement(props.park.code)
-  const slotPosClass = () =>
-    props.slotIndex === 0 ? "passport-stamp-slot--top" : "passport-stamp-slot--bottom"
 
   return (
-    <div class={`passport-stamp-slot ${slotPosClass()}`}>
+    <div class="passport-stamp-slot">
       <Show
         when={props.park.visited}
         fallback={
@@ -316,10 +314,9 @@ function StampsPageContent(props: {
       >
         <div class="passport-stamps-grid">
           <For each={props.parks}>
-            {(park, idx) => (
+            {(park) => (
               <StampGridSlot
                 park={park}
-                slotIndex={idx()}
                 idPrefix={props.idPrefix}
                 onSelectPark={props.onSelectPark}
               />
@@ -422,7 +419,7 @@ export default function ParkPassportBook() {
   )
 
   const totalPages = createMemo(() =>
-    Math.max(1, Math.ceil(book().totalParksInBook / 2)),
+    Math.max(1, Math.ceil(book().totalParksInBook / STAMPS_PER_PAGE)),
   )
 
   const canGoPrev = createMemo(() => spreadIndex() > 0)
