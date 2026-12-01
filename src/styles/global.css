@@ -1201,7 +1201,9 @@ dialog.swiss-lightbox:modal {
   }
 
   .passport-cover-leaf--behind {
-    z-index: 5;
+    visibility: hidden;
+    pointer-events: none;
+    z-index: 1;
   }
 
   .passport-spread {
@@ -1374,19 +1376,19 @@ dialog.swiss-lightbox:modal {
 @media (min-width: 768px) and (prefers-reduced-motion: no-preference) {
   @keyframes passport-turn-forward {
     0% {
-      transform: rotateY(0deg);
+      transform: translateZ(4px) rotateY(0deg);
     }
     100% {
-      transform: rotateY(-180deg);
+      transform: translateZ(4px) rotateY(-180deg);
     }
   }
 
   @keyframes passport-turn-backward {
     0% {
-      transform: rotateY(0deg);
+      transform: translateZ(4px) rotateY(0deg);
     }
     100% {
-      transform: rotateY(180deg);
+      transform: translateZ(4px) rotateY(180deg);
     }
   }
 
@@ -1514,7 +1516,6 @@ dialog.passport-stamp-dialog::backdrop {
   block-size: 100%;
   transform-style: preserve-3d;
   transform: rotateY(0deg);
-  filter: drop-shadow(0 24px 40px rgb(10 9 8 / 0.45));
 }
 
 .stamp-inspect-card.is-flipped {
@@ -1534,6 +1535,7 @@ dialog.passport-stamp-dialog::backdrop {
   block-size: 100%;
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
+  filter: drop-shadow(0 22px 34px rgb(10 9 8 / 0.42));
 }
 
 .stamp-inspect-face--front {
@@ -1550,21 +1552,6 @@ dialog.passport-stamp-dialog::backdrop {
   .passport-page,
   .passport-endpaper,
   .passport-slot-reserved {
-    border: 1px solid CanvasText;
-    background-image: none;
-    box-shadow: none;
-  }
-
-  .stamp-inspect-card {
-    filter: none;
-  }
-}
-
-@media (forced-colors: active) {
-  .passport-cover,
-  .passport-spread-shell,
-  .passport-page,
-  .passport-slot-reserved {
     background-image: none;
     box-shadow: none;
     background-color: Canvas;
@@ -1572,9 +1559,13 @@ dialog.passport-stamp-dialog::backdrop {
     border: 1px solid CanvasText;
   }
 
-  .passport-cover::before,
-  .passport-cover::after {
+  .passport-cover-face--front::before,
+  .passport-cover-face--front::after {
     border-color: CanvasText;
+  }
+
+  .stamp-inspect-face {
+    filter: none;
   }
 
   .passport-cancel-ink {

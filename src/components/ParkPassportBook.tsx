@@ -787,7 +787,7 @@ export default function ParkPassportBook() {
   })
 
   const isBookOpen = () => spreadIndex() >= 1
-  const isCoverBehind = () => spreadIndex() >= 2
+  const isCoverBehind = () => leftUnderlyingSpread()?.kind === "stamps"
 
   const hasWritings = (park: ProjectedPark) =>
     Boolean(
