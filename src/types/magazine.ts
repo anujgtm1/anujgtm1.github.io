@@ -42,6 +42,9 @@ export type MagazinePhoto = {
   readonly location?: string
   readonly width?: number
   readonly height?: number
+  readonly isPlaceholder?: boolean
+  readonly placeholderLabel?: string
+  readonly placeholderShape?: PhotoShape
 }
 
 export type PhotoShape =

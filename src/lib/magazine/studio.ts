@@ -18,6 +18,7 @@ import {
 import type { TravelRegion } from "../../types/domain.ts"
 import { computePageSlots, getPagePhotos } from "./pagination.ts"
 import {
+  isPlaceholderPhoto,
   parseMagazineIssue,
   type MagazineValidationWarning,
   type ParseResult,
@@ -1096,7 +1097,11 @@ export function buildAiArtDirectorPrompt(input: {
           ? `p.${slot.startPage}`
           : `p.${slot.startPage}-${slot.endPage}`
       const photoNames = page
-        ? getPagePhotos(page).map((p) => extractPhotoLabel(p.src))
+        ? getPagePhotos(page).map((p) =>
+            isPlaceholderPhoto(p)
+              ? `[placeholder: ${p.placeholderLabel ?? p.placeholderShape ?? "slot"}]`
+              : extractPhotoLabel(p.src),
+          )
         : []
       const photoSummary =
         photoNames.length > 0 ? photoNames.join(", ") : "(no photos)"

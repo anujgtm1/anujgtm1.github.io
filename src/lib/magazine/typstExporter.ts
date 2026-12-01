@@ -68,7 +68,13 @@ export function formatTypstPhoto(
   photo: MagazinePhoto,
   photoPathMap?: Readonly<Record<string, string>>,
 ): string {
+  if (photo.isPlaceholder === true || photo.src.trim().length === 0) {
+    return "none"
+  }
   const resolvedSrc = photoPathMap?.[photo.src] ?? photo.src
+  if (resolvedSrc.trim().length === 0) {
+    return "none"
+  }
   const args: string[] = [typstStr(resolvedSrc)]
 
   const hasCaption = photo.caption !== undefined

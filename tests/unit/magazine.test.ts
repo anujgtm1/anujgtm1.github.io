@@ -17,12 +17,16 @@ import {
   buildSpreadViews,
   buildTocEntries,
   computePageSlots,
+  countPlaceholderPhotos,
+  createPlaceholderPhoto,
   escapeTypstContent,
   escapeTypstString,
   exportIssueToTypst,
   extractIssuePhotos,
+  fillDraftPlaceholders,
   formatTypstPhoto,
   generateAutoIssue,
+  isPlaceholderPhoto,
   parseMagazineIssue,
   resolveMagazineTheme,
   validateMagazineIssue,
@@ -829,11 +833,14 @@ test("generateAutoIssue skips #skip, prioritizes #cover/#back/#spread/#fav, orde
 
   const extracted = extractIssuePhotos(issue.pages)
   const srcs = extracted.map((e) => e.photo.src)
+  const realSrcs = extracted
+    .filter((e) => !isPlaceholderPhoto(e.photo))
+    .map((e) => e.photo.src)
 
   // Skips #skip
   assert.equal(srcs.includes("/photos/skip-blurry.jpg"), false)
-  // No duplicate photos
-  assert.equal(new Set(srcs).size, srcs.length)
+  // No duplicate real photos
+  assert.equal(new Set(realSrcs).size, realSrcs.length)
   // Honors #cover and #back
   assert.equal(issue.pages[0]?.type, "cover")
   if (issue.pages[0]?.type === "cover") {
@@ -857,10 +864,11 @@ test("generateAutoIssue skips #skip, prioritizes #cover/#back/#spread/#fav, orde
   assert.equal(errorCodes.includes("spread-odd-page"), false)
   assert.equal(errorCodes.includes("consecutive-heavy"), false)
 
-  // Empty photo pool edge case
+  // Empty photo pool edge case when fillPlaceholders is explicitly disabled
   const emptyIssue = generateAutoIssue(
     samplePhotos.filter((p) => p.tags.includes("skip")),
     brief,
+    { fillPlaceholders: false },
   )
   assert.deepEqual(emptyIssue.pages, [])
   assert.equal(parseMagazineIssue(emptyIssue).ok, true)
@@ -1063,4 +1071,518 @@ test("loader indexes valid magazine JSON modules and rejects malformed entries s
   } finally {
     console.warn = originalWarn
   }
+})
+
+test("createPlaceholderPhoto, schema round-tripping, and placeholder-slot validation work without false duplicate warnings", () => {
+  const defaultPh = createPlaceholderPhoto("  Cover · Portrait  ")
+  assert.equal(defaultPh.src, "")
+  assert.equal(defaultPh.alt, "Cover · Portrait")
+  assert.equal(defaultPh.x, 50)
+  assert.equal(defaultPh.y, 50)
+  assert.equal(defaultPh.width, 1600)
+  assert.equal(defaultPh.height, 1200)
+  assert.equal(defaultPh.isPlaceholder, true)
+  assert.equal(defaultPh.placeholderLabel, "Cover · Portrait")
+  assert.equal(defaultPh.placeholderShape, "landscape")
+  assert.equal(isPlaceholderPhoto(defaultPh), true)
+
+  const portraitPh = createPlaceholderPhoto("Portrait slot", "portrait")
+  assert.equal(portraitPh.width, 1200)
+  assert.equal(portraitPh.height, 1600)
+  assert.equal(portraitPh.placeholderShape, "portrait")
+
+  const tallPh = createPlaceholderPhoto("Tall slot", "tall")
+  assert.equal(tallPh.width, 900)
+  assert.equal(tallPh.height, 1800)
+
+  const panoramaPh = createPlaceholderPhoto("Spread slot", "panorama")
+  assert.equal(panoramaPh.width, 2400)
+  assert.equal(panoramaPh.height, 1000)
+
+  const squarePh = createPlaceholderPhoto("Square slot", "square")
+  assert.equal(squarePh.width, 1200)
+  assert.equal(squarePh.height, 1200)
+
+  // Valid placeholder issue round-trips through parseMagazineIssue
+  const draftIssue: MagazineIssue = {
+    schemaVersion: MAGAZINE_SCHEMA_VERSION,
+    slug: "draft-roundtrip",
+    magazineTitle: "Wander",
+    issue: "No. 01",
+    tripTitle: "Draft Trip",
+    date: "November 2026",
+    theme: { kind: "named", name: "ocean" },
+    pages: [
+      { type: "cover", photo: portraitPh, tagline: "Draft tagline" },
+      { type: "framed", photo: defaultPh },
+      { type: "back-cover", photo: createPlaceholderPhoto("Back", "portrait") },
+    ],
+  }
+
+  const parsed = parseMagazineIssue(draftIssue)
+  assert.equal(parsed.ok, true)
+  if (parsed.ok) {
+    assert.equal(countPlaceholderPhotos(parsed.value), 3)
+    const first = parsed.value.pages[0]
+    if (first?.type === "cover") {
+      assert.equal(first.photo.isPlaceholder, true)
+      assert.equal(first.photo.placeholderLabel, "Portrait slot")
+      assert.equal(first.photo.placeholderShape, "portrait")
+    }
+  }
+
+  // Reject empty src when isPlaceholder is not true
+  const nonPlaceholderEmptySrc = parseMagazineIssue({
+    ...draftIssue,
+    pages: [
+      { type: "cover", photo: { src: "", alt: "Missing" } },
+      { type: "back-cover", photo: ph("back.jpg") },
+    ],
+  })
+  assert.equal(nonPlaceholderEmptySrc.ok, false)
+  if (!nonPlaceholderEmptySrc.ok) {
+    assert.ok(
+      nonPlaceholderEmptySrc.errors.some((e) =>
+        e.includes("expected non-empty string"),
+      ),
+    )
+  }
+
+  // Reject invalid placeholderShape
+  const invalidShape = parseMagazineIssue({
+    ...draftIssue,
+    pages: [
+      {
+        type: "cover",
+        photo: {
+          src: "",
+          alt: "Bad shape",
+          isPlaceholder: true,
+          placeholderShape: "hexagonal",
+        },
+      },
+      { type: "back-cover", photo: ph("back.jpg") },
+    ],
+  })
+  assert.equal(invalidShape.ok, false)
+  if (!invalidShape.ok) {
+    assert.ok(
+      invalidShape.errors.some((e) =>
+        e.includes("placeholderShape: expected valid PhotoShape"),
+      ),
+    )
+  }
+
+  // Multiple empty-src placeholders emit one placeholder-slot warning and ZERO duplicate-photo warnings
+  const warnings = validateMagazineIssue(draftIssue)
+  const codes = warnings.map((w) => w.code)
+  assert.equal(codes.includes("duplicate-photo"), false)
+  const placeholderWarnings = warnings.filter(
+    (w) => w.code === "placeholder-slot",
+  )
+  assert.equal(placeholderWarnings.length, 1)
+  assert.equal(placeholderWarnings[0]?.severity, "warning")
+  assert.ok(placeholderWarnings[0]?.message.includes("3 placeholder photo slots"))
+})
+
+test("generateAutoIssue with 0 photos and minimal brief builds valid, well-paced draft issues across 8/12/16/20/24 pages", () => {
+  const makeMinimalBrief = (targetPages: number): StudioTripBrief => ({
+    slug: `minimal-${targetPages}`,
+    magazineTitle: "Wander",
+    issue: "No. 09",
+    tripTitle: "Minimal Draft",
+    date: "December 2026",
+    city: "Oaxaca",
+    country: "Mexico",
+    region: "North America",
+    stampCode: "OAX",
+    lat: 17.0732,
+    lng: -96.7266,
+    summary: "",
+    targetPages,
+    theme: { kind: "named", name: "terracotta" },
+    routeStops: [],
+    numbers: [],
+  })
+
+  for (const targetPages of [8, 12, 16, 20, 24]) {
+    // Both default (options omitted) and explicit { fillPlaceholders: true } produce full draft issues
+    for (const issue of [
+      generateAutoIssue([], makeMinimalBrief(targetPages)),
+      generateAutoIssue([], makeMinimalBrief(targetPages), {
+        fillPlaceholders: true,
+      }),
+    ]) {
+      const parsed = parseMagazineIssue(issue)
+      assert.equal(
+        parsed.ok,
+        true,
+        `Expected parseable issue for targetPages=${targetPages}`,
+      )
+
+      const slots = computePageSlots(issue.pages)
+      const totalPrintPages = slots[slots.length - 1]?.endPage ?? 0
+      assert.equal(totalPrintPages, targetPages)
+      assert.equal(totalPrintPages % 4, 0)
+
+      const warnings = validateMagazineIssue(issue, { printMode: true })
+      const forbidden = warnings.filter(
+        (w) => w.code !== "placeholder-slot",
+      )
+      assert.deepEqual(
+        forbidden,
+        [],
+        `Unexpected warnings for 0-photo ${targetPages}p issue: ${JSON.stringify(forbidden)}`,
+      )
+
+      assert.ok(countPlaceholderPhotos(issue) > 0)
+      const serialized = JSON.stringify(issue)
+      assert.ok(serialized.includes("[Draft:"))
+    }
+  }
+})
+
+test("generateAutoIssue preserves all user-entered brief fields verbatim including quote without consecutive-heavy warnings", () => {
+  const richBrief: StudioTripBrief = {
+    slug: "rich-0-photos",
+    magazineTitle: "Field & Fold",
+    issue: "No. 10",
+    tripTitle: "Kyoto in Rain",
+    date: "November 2026",
+    city: "Kyoto",
+    country: "Japan",
+    region: "Asia",
+    stampCode: "KYO",
+    lat: 35.0116,
+    lng: 135.7681,
+    summary: "Five quiet days of cedar temples and late-night ramen.",
+    targetPages: 16,
+    theme: { kind: "named", name: "forest" },
+    routeStops: [
+      { place: "Arashiyama", when: "Day 1", note: "Morning bamboo" },
+      { place: "Gion", when: "Day 3", note: "Lantern rain" },
+    ],
+    numbers: [
+      { value: "5", label: "days" },
+      { value: "68", label: "km walked" },
+    ],
+    aboutTrip: {
+      title: "Rain on Cedar",
+      kicker: "Essay",
+      lead: "The rain started",
+      body: "before our train cleared Shinagawa and stayed soft all week.",
+    },
+    bestWorst: [
+      { name: "Anuj", best: "Moss garden at dawn", worst: "Soaked sneakers" },
+      { name: "Maya", best: "Matcha by the river", worst: "Missed last bus" },
+    ],
+    thingsWeLoved: [
+      { name: "Yudofu", note: "Steaming clay pots" },
+      { name: "Wooden bridges", note: "Mist over Katsura" },
+      { name: "Paper lanterns", note: "Amber reflections" },
+      { name: "Morning trains", note: "Quiet cars" },
+    ],
+    quote: {
+      body: "Rain makes every alley feel twice as old.",
+      by: "Notebook, Day 4",
+    },
+    credits: [
+      { label: "Words", value: "Anuj & Maya" },
+      { label: "Print", value: "Wander Press" },
+    ],
+  }
+
+  for (const targetPages of [8, 12, 16, 20, 24]) {
+    const issue = generateAutoIssue([], { ...richBrief, targetPages }, {
+      fillPlaceholders: true,
+    })
+    assert.equal(parseMagazineIssue(issue).ok, true)
+
+    const warnings = validateMagazineIssue(issue, { printMode: true })
+    const forbidden = warnings.filter((w) => w.code !== "placeholder-slot")
+    assert.deepEqual(
+      forbidden,
+      [],
+      `Unexpected warnings with quote for ${targetPages}p: ${JSON.stringify(forbidden)}`,
+    )
+
+    const cover = issue.pages.find((p) => p.type === "cover")
+    assert.equal(cover?.type === "cover" ? cover.tagline : undefined, richBrief.summary)
+
+    const story = issue.pages.find((p) => p.type === "story")
+    assert.equal(story?.type === "story" ? story.title : undefined, "Rain on Cedar")
+    assert.equal(
+      story?.type === "story" ? story.body : undefined,
+      richBrief.aboutTrip?.body,
+    )
+
+    const glance = issue.pages.find((p) => p.type === "glance")
+    assert.deepEqual(glance?.type === "glance" ? glance.facts : undefined, richBrief.numbers)
+
+    const route = issue.pages.find((p) => p.type === "route")
+    assert.deepEqual(route?.type === "route" ? route.stops : undefined, richBrief.routeStops)
+
+    const bw = issue.pages.find((p) => p.type === "best-worst")
+    assert.equal(bw?.type === "best-worst" ? bw.people[0]?.best : undefined, "Moss garden at dawn")
+
+    const loved = issue.pages.find((p) => p.type === "loved")
+    assert.equal(loved?.type === "loved" ? loved.items.length : 0, 4)
+    assert.equal(loved?.type === "loved" ? loved.items[0]?.name : undefined, "Yudofu")
+
+    const quoteIdx = issue.pages.findIndex((p) => p.type === "quote")
+    const backIdx = issue.pages.findIndex((p) => p.type === "back-cover")
+    assert.ok(quoteIdx > 0 && quoteIdx < backIdx - 1)
+
+    const colophon = issue.pages.find((p) => p.type === "colophon")
+    assert.deepEqual(colophon?.type === "colophon" ? colophon.credits : undefined, richBrief.credits)
+  }
+})
+
+test("generateAutoIssue with partial photos places all non-#skip photos first and reserves #fav from back-cover", () => {
+  const twoPhotos: readonly StudioPhotoEntry[] = [
+    {
+      filename: "cover.jpg",
+      previewUrl: "/photos/cover.jpg",
+      thumbUrl: "/photos/cover-t.jpg",
+      width: 3000,
+      height: 4000,
+      ratio: 0.75,
+      shape: "portrait",
+      focalPoint: { x: 50, y: 40 },
+      topCalm: true,
+      bottomCalm: false,
+      averageColor: "#334455",
+      tags: ["cover"],
+    },
+    {
+      filename: "fav.jpg",
+      previewUrl: "/photos/fav.jpg",
+      thumbUrl: "/photos/fav-t.jpg",
+      width: 3000,
+      height: 4000,
+      ratio: 0.75,
+      shape: "portrait",
+      focalPoint: { x: 50, y: 50 },
+      topCalm: false,
+      bottomCalm: true,
+      averageColor: "#665544",
+      tags: ["fav"],
+      place: "Sintra",
+      caption: "Misty ridge",
+    },
+    {
+      filename: "skip.jpg",
+      previewUrl: "/photos/skip.jpg",
+      thumbUrl: "/photos/skip-t.jpg",
+      width: 4000,
+      height: 3000,
+      ratio: 1.33,
+      shape: "landscape",
+      focalPoint: { x: 50, y: 50 },
+      topCalm: true,
+      bottomCalm: true,
+      averageColor: "#999999",
+      tags: ["skip"],
+    },
+  ]
+
+  const partialBrief: StudioTripBrief = {
+    slug: "partial-2-photos",
+    magazineTitle: "Wander",
+    issue: "No. 11",
+    tripTitle: "Sintra Weekend",
+    date: "May 2026",
+    city: "Sintra",
+    country: "Portugal",
+    region: "Europe",
+    stampCode: "SIN",
+    lat: 38.7974,
+    lng: -9.3904,
+    summary: "Two days in coastal fog.",
+    targetPages: 12,
+    theme: { kind: "named", name: "ocean" },
+    routeStops: [{ place: "Sintra", when: "Weekend" }],
+    numbers: [],
+  }
+
+  const issue = generateAutoIssue(twoPhotos, partialBrief, {
+    fillPlaceholders: true,
+  })
+  assert.equal(parseMagazineIssue(issue).ok, true)
+
+  const extracted = extractIssuePhotos(issue.pages)
+  const realSrcs = extracted
+    .filter((e) => !isPlaceholderPhoto(e.photo))
+    .map((e) => e.photo.src)
+
+  assert.equal(realSrcs.includes("/photos/skip.jpg"), false)
+  assert.equal(realSrcs.includes("/photos/cover.jpg"), true)
+  assert.equal(realSrcs.includes("/photos/fav.jpg"), true)
+
+  // #fav is placed in an interior feature, NOT consumed on back-cover
+  const lastPage = issue.pages[issue.pages.length - 1]
+  assert.equal(lastPage?.type, "back-cover")
+  if (lastPage?.type === "back-cover") {
+    assert.equal(isPlaceholderPhoto(lastPage.photo), true)
+    assert.equal(lastPage.photo.placeholderLabel, "Back Cover · Closing portrait")
+  }
+  const favPage = issue.pages.find(
+    (p) =>
+      (p.type === "full-bleed" || p.type === "opener") &&
+      p.photo.src === "/photos/fav.jpg",
+  )
+  assert.ok(favPage, "Expected #fav photo on interior full-bleed or opener page")
+
+  const warnings = validateMagazineIssue(issue, { printMode: true })
+  const forbidden = warnings.filter((w) => w.code !== "placeholder-slot")
+  assert.deepEqual(forbidden, [])
+})
+
+test("fillDraftPlaceholders completes incomplete issues without overwriting real photos or copy", () => {
+  const brief: StudioTripBrief = {
+    slug: "fill-draft",
+    magazineTitle: "Wander",
+    issue: "No. 12",
+    tripTitle: "Alps Draft",
+    date: "July 2026",
+    city: "Zermatt",
+    country: "Switzerland",
+    region: "Europe",
+    stampCode: "ZER",
+    lat: 46.0207,
+    lng: 7.7491,
+    summary: "High trails above the clouds.",
+    targetPages: 8,
+    theme: { kind: "named", name: "nordic" },
+    routeStops: [],
+    numbers: [],
+  }
+
+  // Empty pages delegates cleanly while preserving issue metadata
+  const emptyDraft: MagazineIssue = {
+    schemaVersion: MAGAZINE_SCHEMA_VERSION,
+    slug: "custom-slug",
+    magazineTitle: "Custom Mag",
+    issue: "No. 99",
+    tripTitle: "Custom Title",
+    date: "August 2026",
+    theme: { kind: "named", name: "olive" },
+    pages: [],
+  }
+  const fromEmpty = fillDraftPlaceholders(emptyDraft, brief)
+  assert.equal(fromEmpty.slug, "custom-slug")
+  assert.equal(fromEmpty.magazineTitle, "Custom Mag")
+  assert.equal(fromEmpty.pages[0]?.type, "cover")
+  assert.equal(fromEmpty.pages[fromEmpty.pages.length - 1]?.type, "back-cover")
+  assert.equal(parseMagazineIssue(fromEmpty).ok, true)
+
+  // Incomplete issue: missing cover, odd-page spread, blank story body, raw empty-src photo, missing back-cover
+  const incomplete: MagazineIssue = {
+    schemaVersion: MAGAZINE_SCHEMA_VERSION,
+    slug: "incomplete-alps",
+    magazineTitle: "Wander",
+    issue: "No. 12",
+    tripTitle: "Alps Draft",
+    date: "July 2026",
+    theme: { kind: "named", name: "nordic" },
+    pages: [
+      {
+        type: "story",
+        title: "First Ascent",
+        body: "   ",
+        photo: { src: "/photos/real-trail.jpg", alt: "Trail" },
+      },
+      {
+        type: "spread",
+        photo: { src: "", alt: "" },
+        title: "Ridge Panorama",
+      },
+      {
+        type: "best-worst",
+        people: [
+          {
+            name: "Anuj",
+            best: "Glacier sunrise",
+            worst: "",
+          },
+        ],
+      },
+    ],
+  }
+
+  const completed = fillDraftPlaceholders(incomplete, brief)
+  assert.equal(parseMagazineIssue(completed).ok, true)
+
+  assert.equal(completed.pages[0]?.type, "cover")
+  assert.equal(completed.pages[completed.pages.length - 1]?.type, "back-cover")
+
+  const story = completed.pages.find((p) => p.type === "story")
+  assert.equal(story?.type === "story" ? story.title : undefined, "First Ascent")
+  assert.equal(
+    story?.type === "story" ? story.photo?.src : undefined,
+    "/photos/real-trail.jpg",
+  )
+  assert.ok(story?.type === "story" && story.body.includes("[Draft:"))
+
+  const spread = completed.pages.find((p) => p.type === "spread")
+  assert.equal(spread?.type === "spread" ? spread.title : undefined, "Ridge Panorama")
+  if (spread?.type === "spread") {
+    assert.equal(spread.photo.isPlaceholder, true)
+    assert.equal(spread.photo.placeholderShape, "panorama")
+    assert.equal(spread.photo.width, 2400)
+    assert.equal(spread.photo.height, 1000)
+  }
+
+  const bw = completed.pages.find((p) => p.type === "best-worst")
+  assert.equal(bw?.type === "best-worst" ? bw.people[0]?.best : undefined, "Glacier sunrise")
+  assert.ok(bw?.type === "best-worst" && bw.people[0]?.worst.includes("[Draft:"))
+
+  const slots = computePageSlots(completed.pages)
+  const totalPrintPages = slots[slots.length - 1]?.endPage ?? 0
+  assert.ok(totalPrintPages >= 8)
+  assert.equal(totalPrintPages % 4, 0)
+
+  const warnings = validateMagazineIssue(completed, { printMode: true })
+  const forbidden = warnings.filter((w) => w.code !== "placeholder-slot")
+  assert.deepEqual(forbidden, [])
+})
+
+test("exportIssueToTypst emits none for placeholder photos and valid Typst for full draft issues", () => {
+  assert.equal(
+    formatTypstPhoto(createPlaceholderPhoto("Cover · Portrait", "portrait")),
+    "none",
+  )
+  assert.equal(
+    formatTypstPhoto({ src: "   ", alt: "Empty" }),
+    "none",
+  )
+  assert.equal(
+    formatTypstPhoto(ph("missing.jpg"), { "missing.jpg": "" }),
+    "none",
+  )
+
+  const brief: StudioTripBrief = {
+    slug: "typst-draft",
+    magazineTitle: "Wander",
+    issue: "No. 13",
+    tripTitle: "Typst Draft",
+    date: "December 2026",
+    city: "Lisbon",
+    country: "Portugal",
+    region: "Europe",
+    stampCode: "LIS",
+    lat: 38.7223,
+    lng: -9.1393,
+    summary: "",
+    targetPages: 8,
+    theme: { kind: "named", name: "terracotta" },
+    routeStops: [],
+    numbers: [],
+  }
+  const draft = generateAutoIssue([], brief, { fillPlaceholders: true })
+  const typst = exportIssueToTypst(draft)
+  assert.ok(typst.startsWith('#import "magazine.typ": *'))
+  assert.ok(typst.includes("#cover(none,"))
+  assert.ok(typst.includes("#back-cover(none)"))
+  assert.ok(typst.includes("[Draft:"))
 })

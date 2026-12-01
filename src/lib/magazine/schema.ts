@@ -14,6 +14,7 @@ import {
   type MagazinePhoto,
   type MagazineThemeColors,
   type MagazineThemeSpec,
+  type PhotoShape,
   type RouteStop,
 } from "../../types/magazine.ts"
 import {
@@ -37,10 +38,21 @@ export type MagazineWarningCode =
   | "cover-not-first"
   | "back-cover-not-last"
   | "duplicate-photo"
+  | "placeholder-slot"
   | "spread-odd-page"
   | "consecutive-heavy"
   | "print-multiple-of-4"
   | "max-per-issue-exceeded"
+
+export function isPlaceholderPhoto(photo: MagazinePhoto): boolean {
+  return photo.isPlaceholder === true || photo.src.trim().length === 0
+}
+
+export function countPlaceholderPhotos(issue: MagazineIssue): number {
+  return extractIssuePhotos(issue.pages).filter((entry) =>
+    isPlaceholderPhoto(entry.photo),
+  ).length
+}
 
 export type MagazineValidationWarning = {
   readonly code: MagazineWarningCode
@@ -161,6 +173,27 @@ function readOptionalColumns(
   return undefined
 }
 
+function readOptionalPhotoShape(
+  obj: Record<string, unknown>,
+  key: string,
+  path: string,
+  errors: string[],
+): PhotoShape | undefined {
+  const val = obj[key]
+  if (val === undefined) return undefined
+  if (
+    val === "landscape" ||
+    val === "portrait" ||
+    val === "square" ||
+    val === "panorama" ||
+    val === "tall"
+  ) {
+    return val
+  }
+  errors.push(`${path}.${key}: expected valid PhotoShape`)
+  return undefined
+}
+
 function parsePhoto(
   raw: unknown,
   path: string,
@@ -170,7 +203,31 @@ function parsePhoto(
     errors.push(`${path}: expected photo object`)
     return null
   }
-  const src = readNonEmptyString(raw, "src", path, errors)
+  const isPlaceholder = readOptionalBoolean(raw, "isPlaceholder", path, errors)
+  const placeholderLabel = readOptionalString(
+    raw,
+    "placeholderLabel",
+    path,
+    errors,
+  )
+  const placeholderShape = readOptionalPhotoShape(
+    raw,
+    "placeholderShape",
+    path,
+    errors,
+  )
+
+  let src: string | null = null
+  if (isPlaceholder === true) {
+    if (typeof raw["src"] === "string") {
+      src = raw["src"]
+    } else {
+      errors.push(`${path}.src: expected string`)
+    }
+  } else {
+    src = readNonEmptyString(raw, "src", path, errors)
+  }
+
   const altVal = raw["alt"]
   if (typeof altVal !== "string") {
     errors.push(`${path}.alt: expected string`)
@@ -199,6 +256,9 @@ function parsePhoto(
     ...(location !== undefined ? { location } : {}),
     ...(width !== undefined ? { width } : {}),
     ...(height !== undefined ? { height } : {}),
+    ...(isPlaceholder !== undefined ? { isPlaceholder } : {}),
+    ...(placeholderLabel !== undefined ? { placeholderLabel } : {}),
+    ...(placeholderShape !== undefined ? { placeholderShape } : {}),
   }
 }
 
@@ -1074,10 +1134,11 @@ export function validateMagazineIssue(
     }
   }
 
-  // Duplicate photo srcs
+  // Duplicate photo srcs (skip placeholder slots)
   const seenSrcs = new Map<string, number>()
   const extractedPhotos = extractIssuePhotos(pages)
   for (const entry of extractedPhotos) {
+    if (isPlaceholderPhoto(entry.photo)) continue
     const firstPage = seenSrcs.get(entry.photo.src)
     if (firstPage !== undefined) {
       warnings.push({
@@ -1090,6 +1151,19 @@ export function validateMagazineIssue(
     } else {
       seenSrcs.set(entry.photo.src, entry.printPage)
     }
+  }
+
+  const placeholderEntries = extractedPhotos.filter((e) =>
+    isPlaceholderPhoto(e.photo),
+  )
+  if (placeholderEntries.length > 0) {
+    warnings.push({
+      code: "placeholder-slot",
+      severity: "warning",
+      message: `${placeholderEntries.length} placeholder photo slot${placeholderEntries.length === 1 ? "" : "s"} remaining — replace before publishing to the live site.`,
+      pageIndex: placeholderEntries[0].pageIndex,
+      printPage: placeholderEntries[0].printPage,
+    })
   }
 
   // Facing heavy pairs & consecutive interior heavy pages

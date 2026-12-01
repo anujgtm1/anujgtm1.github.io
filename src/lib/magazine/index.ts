@@ -1,4 +1,9 @@
-export { generateAutoIssue } from "./autoLayout.ts"
+export {
+  createPlaceholderPhoto,
+  fillDraftPlaceholders,
+  generateAutoIssue,
+} from "./autoLayout.ts"
+export type { AutoIssueOptions } from "./autoLayout.ts"
 export {
   assertNever,
   getLayoutDefinition,
@@ -25,7 +30,12 @@ export type {
   SpreadView,
   TocPageType,
 } from "./pagination.ts"
-export { parseMagazineIssue, validateMagazineIssue } from "./schema.ts"
+export {
+  countPlaceholderPhotos,
+  isPlaceholderPhoto,
+  parseMagazineIssue,
+  validateMagazineIssue,
+} from "./schema.ts"
 export type {
   MagazineValidationWarning,
   MagazineWarningCode,
