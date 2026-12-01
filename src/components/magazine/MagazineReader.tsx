@@ -18,6 +18,7 @@ import {
   computePageSlots,
   extractIssuePhotos,
   getLayoutDefinition,
+  isPlaceholderPhoto,
   resolveMagazineTheme,
   type ExtractedIssuePhoto,
   type SpreadView,
@@ -35,6 +36,11 @@ export type MagazineReaderProps = {
   readonly activePageIndex?: number
   readonly onActivePageChange?: (pageIndex: number) => void
   readonly onPageSelect?: (pageIndex: number) => void
+  readonly onPlaceholderSlotClick?: (info: {
+    readonly pageIndex: number
+    readonly slotIndex: number
+    readonly photo: MagazinePhoto
+  }) => boolean | void
 }
 
 function clampPageIndex(index: number, totalPages: number): number {
@@ -104,6 +110,7 @@ export default function MagazineReader(props: MagazineReaderProps) {
     null,
   )
 
+  let readerRef: HTMLElement | undefined
   let dialogRef: HTMLDialogElement | undefined
   let swipeStart: {
     readonly id: number
@@ -223,12 +230,28 @@ export default function MagazineReader(props: MagazineReaderProps) {
   function openLightbox(photo: MagazinePhoto, pageIndex: number) {
     const list = issuePhotos()
     let matchedIndex = list.findIndex(
-      (entry) => entry.pageIndex === pageIndex && entry.photo.src === photo.src,
+      (entry) => entry.pageIndex === pageIndex && entry.photo === photo,
     )
+    if (matchedIndex < 0) {
+      matchedIndex = list.findIndex(
+        (entry) =>
+          entry.pageIndex === pageIndex && entry.photo.src === photo.src,
+      )
+    }
     if (matchedIndex < 0) {
       matchedIndex = list.findIndex((entry) => entry.photo.src === photo.src)
     }
     if (matchedIndex < 0) return
+
+    const matched = list[matchedIndex]
+    if (matched && isPlaceholderPhoto(photo) && props.onPlaceholderSlotClick) {
+      const handled = props.onPlaceholderSlotClick({
+        pageIndex,
+        slotIndex: matched.slotIndex,
+        photo,
+      })
+      if (handled === true) return
+    }
 
     setFailedLightboxSrc(null)
     setSelectedPhotoIndex(matchedIndex)
@@ -304,6 +327,9 @@ export default function MagazineReader(props: MagazineReaderProps) {
 
     const onWindowKeyDown = (event: KeyboardEvent) => {
       if (dialogRef?.open) return
+      const openModals = Array.from(document.querySelectorAll("dialog:modal"))
+      const topModal = openModals[openModals.length - 1]
+      if (topModal && (!readerRef || !topModal.contains(readerRef))) return
       if (event.metaKey || event.ctrlKey || event.altKey) return
       if (isEditableElement(document.activeElement)) return
 
@@ -387,6 +413,7 @@ export default function MagazineReader(props: MagazineReaderProps) {
 
   return (
     <section
+      ref={readerRef}
       class="mag-reader"
       style={themeVars()}
       aria-label={`${props.issue.magazineTitle} ${props.issue.issue} magazine reader`}
@@ -837,27 +864,55 @@ export default function MagazineReader(props: MagazineReaderProps) {
 
                 <div class="flex items-center justify-center bg-surface/80 p-4 sm:p-6">
                   <Show
-                    when={!isFailed()}
+                    when={!isPlaceholderPhoto(photo())}
                     fallback={
                       <div
-                        class="flex min-h-60 w-full flex-col items-center justify-center gap-2 rounded-lg bg-surface-elevated px-6 py-12 text-center"
+                        class="mag-photo-placeholder mag-photo-placeholder--lightbox"
                         role="img"
-                        aria-label={photo().alt}
+                        aria-label={
+                          photo().placeholderLabel ||
+                          photo().alt ||
+                          "Wireframe placeholder slot"
+                        }
                       >
-                        <span class="font-mono text-xs uppercase tracking-widest text-ink-muted">
-                          Image Unavailable
+                        <span class="mag-placeholder-pill">
+                          {(photo().placeholderShape ?? "landscape").toUpperCase()}
                         </span>
-                        <span class="text-sm text-ink-muted">{photo().alt}</span>
+                        <span class="mag-placeholder-label">
+                          {photo().placeholderLabel ||
+                            photo().alt ||
+                            "Photo slot"}
+                        </span>
+                        <span class="mag-placeholder-sub">
+                          Wireframe placeholder slot — replace with a photo in
+                          Studio.
+                        </span>
                       </div>
                     }
                   >
-                    <img
-                      src={photo().src}
-                      alt={photo().alt}
-                      decoding="async"
-                      onError={() => setFailedLightboxSrc(photo().src)}
-                      class="block max-h-[64dvh] w-auto max-w-full rounded-md object-contain"
-                    />
+                    <Show
+                      when={!isFailed()}
+                      fallback={
+                        <div
+                          class="flex min-h-60 w-full flex-col items-center justify-center gap-2 rounded-lg bg-surface-elevated px-6 py-12 text-center"
+                          role="img"
+                          aria-label={photo().alt}
+                        >
+                          <span class="font-mono text-xs uppercase tracking-widest text-ink-muted">
+                            Image Unavailable
+                          </span>
+                          <span class="text-sm text-ink-muted">{photo().alt}</span>
+                        </div>
+                      }
+                    >
+                      <img
+                        src={photo().src}
+                        alt={photo().alt}
+                        decoding="async"
+                        onError={() => setFailedLightboxSrc(photo().src)}
+                        class="block max-h-[64dvh] w-auto max-w-full rounded-md object-contain"
+                      />
+                    </Show>
                   </Show>
                 </div>
 
@@ -866,7 +921,9 @@ export default function MagazineReader(props: MagazineReaderProps) {
                     id={lightboxTitleId}
                     class="font-serif text-xl sm:text-2xl font-medium text-ink"
                   >
-                    {photo().caption || photo().alt || "Photograph"}
+                    {isPlaceholderPhoto(photo())
+                      ? photo().placeholderLabel || photo().alt || "Wireframe Slot"
+                      : photo().caption || photo().alt || "Photograph"}
                   </h2>
 
                   <Show when={photo().caption && photo().alt && photo().caption !== photo().alt}>

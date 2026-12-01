@@ -6,10 +6,12 @@ import type {
   MagazinePage,
   MagazinePageType,
   MagazinePhoto,
+  PhotoShape,
 } from "../../types/magazine"
 import {
   assertNever,
   computePageSlots,
+  isPlaceholderPhoto,
   type MagazineTocEntry,
 } from "../../lib/magazine"
 
@@ -35,6 +37,34 @@ type PhotoButtonProps = {
   readonly class?: string
 }
 
+function shapeDefaultRatio(shape?: PhotoShape): number {
+  switch (shape) {
+    case "portrait":
+      return 3 / 4
+    case "tall":
+      return 1 / 2
+    case "panorama":
+      return 12 / 5
+    case "square":
+      return 1
+    case "landscape":
+    default:
+      return 4 / 3
+  }
+}
+
+export function isDraftText(text: string | undefined): boolean {
+  return typeof text === "string" && text.trim().startsWith("[Draft:")
+}
+
+function DraftAwareText(props: { readonly text: string }) {
+  return (
+    <Show when={isDraftText(props.text)} fallback={props.text}>
+      <span class="mag-draft-copy">{props.text}</span>
+    </Show>
+  )
+}
+
 function PhotoButton(props: PhotoButtonProps) {
   const [failed, setFailed] = createSignal(false)
 
@@ -47,11 +77,29 @@ function PhotoButton(props: PhotoButtonProps) {
     ),
   )
 
+  const isPlaceholder = createMemo(() => isPlaceholderPhoto(props.photo))
+  const placeholderShape = createMemo<PhotoShape>(
+    () => props.photo.placeholderShape ?? "landscape",
+  )
+  const shapePill = createMemo(() => placeholderShape().toUpperCase())
+  const placeholderLabelText = createMemo(() => {
+    const base =
+      props.photo.placeholderLabel?.trim() ||
+      props.photo.alt.trim() ||
+      "Photo slot"
+    if (props.spreadSlice === "left") return `${base} (Left)`
+    if (props.spreadSlice === "right") return `${base} (Right)`
+    return base
+  })
+
   const objectPosition = createMemo(
     () => `${props.photo.x ?? 50}% ${props.photo.y ?? 50}%`,
   )
 
   const label = createMemo(() => {
+    if (isPlaceholder()) {
+      return `Wireframe placeholder (${shapePill()}): ${placeholderLabelText()}`
+    }
     const base = props.photo.caption || props.photo.alt || "Photograph"
     return `Inspect photograph: ${base}`
   })
@@ -81,38 +129,104 @@ function PhotoButton(props: PhotoButtonProps) {
     }
   })
 
+  const placeholderAspect = createMemo(() =>
+    props.photo.width && props.photo.height && props.photo.height > 0
+      ? props.photo.width / props.photo.height
+      : shapeDefaultRatio(props.photo.placeholderShape),
+  )
+
+  const placeholderClass = createMemo(() => {
+    const classes = ["mag-photo-placeholder"]
+    if (props.spreadSlice === "left") {
+      classes.push("mag-photo-placeholder--spread-left")
+    } else if (props.spreadSlice === "right") {
+      classes.push("mag-photo-placeholder--spread-right")
+    }
+    if (props.fit === "natural") {
+      classes.push("mag-photo-placeholder--sized")
+    } else if (props.fit === "contain") {
+      classes.push(
+        placeholderAspect() < 1
+          ? "mag-photo-placeholder--sized-tall"
+          : "mag-photo-placeholder--sized",
+      )
+    }
+    return classes.join(" ")
+  })
+
+  const placeholderStyle = createMemo<JSX.CSSProperties | undefined>(() => {
+    if (props.fit !== "contain" && props.fit !== "natural") {
+      return undefined
+    }
+    return {
+      "aspect-ratio": String(Number(placeholderAspect().toFixed(4))),
+    }
+  })
+
+  const buttonClass = createMemo(() => {
+    const classes = ["mag-photo-btn"]
+    if (isPlaceholder()) {
+      if (props.fit === "natural") {
+        classes.push("mag-photo-btn--placeholder-natural")
+      } else if (props.fit === "contain") {
+        classes.push("mag-photo-btn--placeholder-contain")
+      }
+    } else if (props.fit === "natural") {
+      classes.push("mag-photo-btn--natural")
+    }
+    if (props.class) {
+      classes.push(props.class)
+    }
+    return classes.join(" ")
+  })
+
   return (
     <button
       type="button"
       onClick={() => props.onClick(props.photo)}
       aria-label={label()}
-      class={`mag-photo-btn ${props.fit === "natural" ? "mag-photo-btn--natural" : ""} ${props.class ?? ""}`}
+      class={buttonClass()}
     >
       <Show
-        when={!failed()}
+        when={!isPlaceholder()}
         fallback={
           <div
-            class="mag-photo-fallback"
+            class={placeholderClass()}
+            style={placeholderStyle()}
             role="img"
-            aria-label={props.photo.alt || "Photo unavailable"}
+            aria-label={label()}
           >
-            <span>Photo Unavailable</span>
-            <Show when={props.photo.alt}>
-              <span>{props.photo.alt}</span>
-            </Show>
+            <span class="mag-placeholder-pill">{shapePill()}</span>
+            <span class="mag-placeholder-label">{placeholderLabelText()}</span>
           </div>
         }
       >
-        <img
-          src={props.photo.src}
-          alt={props.photo.alt}
-          decoding="async"
-          fetchpriority={props.priority ? "high" : undefined}
-          loading={props.priority ? undefined : "lazy"}
-          onError={() => setFailed(true)}
-          class={imgClass()}
-          style={imgStyle()}
-        />
+        <Show
+          when={!failed()}
+          fallback={
+            <div
+              class="mag-photo-fallback"
+              role="img"
+              aria-label={props.photo.alt || "Photo unavailable"}
+            >
+              <span>Photo Unavailable</span>
+              <Show when={props.photo.alt}>
+                <span>{props.photo.alt}</span>
+              </Show>
+            </div>
+          }
+        >
+          <img
+            src={props.photo.src}
+            alt={props.photo.alt}
+            decoding="async"
+            fetchpriority={props.priority ? "high" : undefined}
+            loading={props.priority ? undefined : "lazy"}
+            onError={() => setFailed(true)}
+            class={imgClass()}
+            style={imgStyle()}
+          />
+        </Show>
       </Show>
       <Show when={props.badge !== undefined}>
         <span class="mag-photo-badge">{props.badge}</span>
@@ -166,7 +280,7 @@ function NumberedCaptions(props: { readonly photos: readonly MagazinePhoto[] }) 
           {(item) => (
             <p class="mag-caption">
               <span class="mag-numbered-caption-index">{item.num}</span>
-              {item.caption}
+              <DraftAwareText text={item.caption} />
             </p>
           )}
         </For>
@@ -364,10 +478,14 @@ export default function MagazinePageView(props: MagazinePageViewProps) {
                   class="mag-cover-title"
                   style={{ "font-size": titleFontSize }}
                 >
-                  {title}
+                  <DraftAwareText text={title} />
                 </h1>
                 <Show when={page.tagline}>
-                  <p class="mag-cover-tagline">{page.tagline}</p>
+                  {(tagline) => (
+                    <p class="mag-cover-tagline">
+                      <DraftAwareText text={tagline()} />
+                    </p>
+                  )}
                 </Show>
               </div>
               <Show when={page.lines && page.lines.length > 0}>
@@ -419,15 +537,17 @@ export default function MagazinePageView(props: MagazinePageViewProps) {
               )}
             </Show>
             <Show when={page.photo?.caption}>
-              <p
-                class="mag-caption"
-                style={{
-                  "text-align": "end",
-                  padding: "0.8cqi 7.5% 0 8.5%",
-                }}
-              >
-                {page.photo?.caption}
-              </p>
+              {(cap) => (
+                <p
+                  class="mag-caption"
+                  style={{
+                    "text-align": "end",
+                    padding: "0.8cqi 7.5% 0 8.5%",
+                  }}
+                >
+                  <DraftAwareText text={cap()} />
+                </p>
+              )}
             </Show>
             <div class="mag-contents-body">
               <div style={{ display: "flex", "flex-direction": "column", gap: "1.2cqi" }}>
@@ -436,12 +556,14 @@ export default function MagazinePageView(props: MagazinePageViewProps) {
                   class="mag-display"
                   style={{ "font-size": "clamp(1.35rem, 5cqi, 2.45rem)" }}
                 >
-                  {page.title ?? "In this issue"}
+                  <DraftAwareText text={page.title ?? "In this issue"} />
                 </h2>
                 <Show when={page.intro}>
-                  <p class="mag-body-text" style={{ "font-size": "clamp(0.72rem, 1.7cqi, 0.94rem)" }}>
-                    {page.intro}
-                  </p>
+                  {(intro) => (
+                    <p class="mag-body-text" style={{ "font-size": "clamp(0.72rem, 1.7cqi, 0.94rem)" }}>
+                      <DraftAwareText text={intro()} />
+                    </p>
+                  )}
                 </Show>
               </div>
               <ul class="mag-contents-list">
@@ -461,12 +583,14 @@ export default function MagazinePageView(props: MagazinePageViewProps) {
                         <span class="mag-contents-num">{entry.pageNumber}</span>
                         <span>
                           <span class="mag-contents-entry-title" style={{ display: "block" }}>
-                            {entry.title}
+                            <DraftAwareText text={entry.title} />
                           </span>
                           <Show when={entry.note}>
-                            <span class="mag-caption" style={{ display: "block" }}>
-                              {entry.note}
-                            </span>
+                            {(note) => (
+                              <span class="mag-caption" style={{ display: "block" }}>
+                                <DraftAwareText text={note()} />
+                              </span>
+                            )}
                           </Show>
                         </span>
                       </button>
@@ -503,33 +627,41 @@ export default function MagazinePageView(props: MagazinePageViewProps) {
               )}
             </Show>
             <Show when={page.photo?.caption}>
-              <p
-                class="mag-caption"
-                style={{
-                  "text-align": "end",
-                  padding: "0.7cqi 7.5% 0 8.5%",
-                }}
-              >
-                {page.photo?.caption}
-              </p>
+              {(cap) => (
+                <p
+                  class="mag-caption"
+                  style={{
+                    "text-align": "end",
+                    padding: "0.7cqi 7.5% 0 8.5%",
+                  }}
+                >
+                  <DraftAwareText text={cap()} />
+                </p>
+              )}
             </Show>
             <div class="mag-story-content">
               <Show when={page.kicker}>
-                <p class="mag-kicker">{page.kicker}</p>
+                {(kicker) => (
+                  <p class="mag-kicker">
+                    <DraftAwareText text={kicker()} />
+                  </p>
+                )}
               </Show>
               <h2
                 class="mag-display"
                 style={{ "font-size": "clamp(1.45rem, 5.2cqi, 2.7rem)" }}
               >
-                {page.title}
+                <DraftAwareText text={page.title} />
               </h2>
               <Show when={page.standfirst}>
-                <p
-                  class="mag-display mag-display--italic mag-display--muted"
-                  style={{ "font-size": "clamp(0.88rem, 2.1cqi, 1.15rem)" }}
-                >
-                  {page.standfirst}
-                </p>
+                {(standfirst) => (
+                  <p
+                    class="mag-display mag-display--italic mag-display--muted"
+                    style={{ "font-size": "clamp(0.88rem, 2.1cqi, 1.15rem)" }}
+                  >
+                    <DraftAwareText text={standfirst()} />
+                  </p>
+                )}
               </Show>
               <Show when={page.byline}>
                 <p class="mag-kicker mag-kicker--ink">{page.byline}</p>
@@ -552,7 +684,7 @@ export default function MagazinePageView(props: MagazinePageViewProps) {
                         <Show when={index() === 0 && page.lead}>
                           <span class="mag-story-lead">{page.lead} </span>
                         </Show>
-                        {para}
+                        <DraftAwareText text={para} />
                       </p>
                     )}
                   </For>
@@ -601,15 +733,21 @@ export default function MagazinePageView(props: MagazinePageViewProps) {
               <div class="mag-shade-bottom" style={{ "block-size": "32%" }} />
               <div class={`mag-corner-caption ${cornerClass(corner)}`}>
                 <Show when={page.title}>
-                  <h2
-                    class="mag-display mag-display--light"
-                    style={{ "font-size": "clamp(1.5rem, 6cqi, 3.1rem)" }}
-                  >
-                    {page.title}
-                  </h2>
+                  {(title) => (
+                    <h2
+                      class="mag-display mag-display--light"
+                      style={{ "font-size": "clamp(1.5rem, 6cqi, 3.1rem)" }}
+                    >
+                      <DraftAwareText text={title()} />
+                    </h2>
+                  )}
                 </Show>
                 <Show when={cap}>
-                  <p class="mag-caption mag-caption--light">{cap}</p>
+                  {(c) => (
+                    <p class="mag-caption mag-caption--light">
+                      <DraftAwareText text={c()} />
+                    </p>
+                  )}
                 </Show>
               </div>
             </Show>
@@ -636,15 +774,21 @@ export default function MagazinePageView(props: MagazinePageViewProps) {
               />
               <div class={`mag-corner-caption ${cornerClass(pos)}`}>
                 <Show when={page.title}>
-                  <h2
-                    class="mag-display mag-display--light"
-                    style={{ "font-size": "clamp(1.35rem, 4.8cqi, 2.4rem)" }}
-                  >
-                    {page.title}
-                  </h2>
+                  {(title) => (
+                    <h2
+                      class="mag-display mag-display--light"
+                      style={{ "font-size": "clamp(1.35rem, 4.8cqi, 2.4rem)" }}
+                    >
+                      <DraftAwareText text={title()} />
+                    </h2>
+                  )}
                 </Show>
                 <Show when={cap}>
-                  <p class="mag-caption mag-caption--light">{cap}</p>
+                  {(c) => (
+                    <p class="mag-caption mag-caption--light">
+                      <DraftAwareText text={c()} />
+                    </p>
+                  )}
                 </Show>
               </div>
             </Show>
@@ -676,15 +820,17 @@ export default function MagazinePageView(props: MagazinePageViewProps) {
                   class="mag-display mag-display--light"
                   style={{ "font-size": "clamp(1.9rem, 8.2cqi, 4.2rem)" }}
                 >
-                  {page.title}
+                  <DraftAwareText text={page.title} />
                 </h2>
                 <Show when={page.sub}>
-                  <p
-                    class="mag-display mag-display--italic mag-display--light"
-                    style={{ "font-size": "clamp(0.9rem, 2.3cqi, 1.3rem)" }}
-                  >
-                    {page.sub}
-                  </p>
+                  {(sub) => (
+                    <p
+                      class="mag-display mag-display--italic mag-display--light"
+                      style={{ "font-size": "clamp(0.9rem, 2.3cqi, 1.3rem)" }}
+                    >
+                      <DraftAwareText text={sub()} />
+                    </p>
+                  )}
                 </Show>
               </div>
             </div>
@@ -731,20 +877,24 @@ export default function MagazinePageView(props: MagazinePageViewProps) {
               <Show when={hasText}>
                 <div style={{ display: "flex", "flex-direction": "column", gap: "1cqi" }}>
                   <Show when={page.title}>
-                    <h2
-                      class="mag-display"
-                      style={{ "font-size": "clamp(1.05rem, 3.4cqi, 1.8rem)" }}
-                    >
-                      {page.title}
-                    </h2>
+                    {(title) => (
+                      <h2
+                        class="mag-display"
+                        style={{ "font-size": "clamp(1.05rem, 3.4cqi, 1.8rem)" }}
+                      >
+                        <DraftAwareText text={title()} />
+                      </h2>
+                    )}
                   </Show>
                   <Show when={page.body}>
-                    <p
-                      class="mag-body-text"
-                      style={{ "font-size": "clamp(0.7rem, 1.55cqi, 0.88rem)" }}
-                    >
-                      {page.body}
-                    </p>
+                    {(body) => (
+                      <p
+                        class="mag-body-text"
+                        style={{ "font-size": "clamp(0.7rem, 1.55cqi, 0.88rem)" }}
+                      >
+                        <DraftAwareText text={body()} />
+                      </p>
+                    )}
                   </Show>
                 </div>
               </Show>
@@ -755,7 +905,11 @@ export default function MagazinePageView(props: MagazinePageViewProps) {
                       <PhotoButton photo={photo} onClick={props.onPhotoClick} />
                     </div>
                     <Show when={photo.caption}>
-                      <p class="mag-caption">{photo.caption}</p>
+                      {(cap) => (
+                        <p class="mag-caption">
+                          <DraftAwareText text={cap()} />
+                        </p>
+                      )}
                     </Show>
                   </div>
                 )}
@@ -814,20 +968,24 @@ export default function MagazinePageView(props: MagazinePageViewProps) {
             <Show when={Boolean(page.title || page.body)}>
               <div style={{ display: "flex", "flex-direction": "column", gap: "1cqi" }}>
                 <Show when={page.title}>
-                  <h2
-                    class="mag-display"
-                    style={{ "font-size": "clamp(1.05rem, 3.4cqi, 1.8rem)" }}
-                  >
-                    {page.title}
-                  </h2>
+                  {(title) => (
+                    <h2
+                      class="mag-display"
+                      style={{ "font-size": "clamp(1.05rem, 3.4cqi, 1.8rem)" }}
+                    >
+                      <DraftAwareText text={title()} />
+                    </h2>
+                  )}
                 </Show>
                 <Show when={page.body}>
-                  <p
-                    class="mag-body-text"
-                    style={{ "font-size": "clamp(0.7rem, 1.55cqi, 0.88rem)" }}
-                  >
-                    {page.body}
-                  </p>
+                  {(body) => (
+                    <p
+                      class="mag-body-text"
+                      style={{ "font-size": "clamp(0.7rem, 1.55cqi, 0.88rem)" }}
+                    >
+                      <DraftAwareText text={body()} />
+                    </p>
+                  )}
                 </Show>
               </div>
             </Show>
@@ -844,7 +1002,11 @@ export default function MagazinePageView(props: MagazinePageViewProps) {
                       <PhotoButton photo={photo} onClick={props.onPhotoClick} />
                     </div>
                     <Show when={photo.caption}>
-                      <p class="mag-caption">{photo.caption}</p>
+                      {(cap) => (
+                        <p class="mag-caption">
+                          <DraftAwareText text={cap()} />
+                        </p>
+                      )}
                     </Show>
                   </div>
                 )}
@@ -937,12 +1099,14 @@ export default function MagazinePageView(props: MagazinePageViewProps) {
                   <p class="mag-kicker">{page.kicker}</p>
                 </Show>
                 <Show when={page.title}>
-                  <h2
-                    class="mag-display"
-                    style={{ "font-size": "clamp(1.25rem, 4.2cqi, 2.1rem)" }}
-                  >
-                    {page.title}
-                  </h2>
+                  {(title) => (
+                    <h2
+                      class="mag-display"
+                      style={{ "font-size": "clamp(1.25rem, 4.2cqi, 2.1rem)" }}
+                    >
+                      <DraftAwareText text={title()} />
+                    </h2>
+                  )}
                 </Show>
               </div>
             </Show>
@@ -983,12 +1147,14 @@ export default function MagazinePageView(props: MagazinePageViewProps) {
                   <p class="mag-kicker">{page.kicker}</p>
                 </Show>
                 <Show when={page.title}>
-                  <h2
-                    class="mag-display mag-display--italic"
-                    style={{ "font-size": "clamp(1.25rem, 4.2cqi, 2.1rem)" }}
-                  >
-                    {page.title}
-                  </h2>
+                  {(title) => (
+                    <h2
+                      class="mag-display mag-display--italic"
+                      style={{ "font-size": "clamp(1.25rem, 4.2cqi, 2.1rem)" }}
+                    >
+                      <DraftAwareText text={title()} />
+                    </h2>
+                  )}
                 </Show>
               </div>
             </Show>
@@ -1008,16 +1174,18 @@ export default function MagazinePageView(props: MagazinePageViewProps) {
                 />
               </div>
               <Show when={cap}>
-                <p
-                  class="mag-display mag-display--italic mag-display--muted"
-                  style={{
-                    "font-size": "clamp(0.78rem, 1.8cqi, 1rem)",
-                    "text-align": "center",
-                    "max-inline-size": `${scalePct}%`,
-                  }}
-                >
-                  {cap}
-                </p>
+                {(c) => (
+                  <p
+                    class="mag-display mag-display--italic mag-display--muted"
+                    style={{
+                      "font-size": "clamp(0.78rem, 1.8cqi, 1rem)",
+                      "text-align": "center",
+                      "max-inline-size": `${scalePct}%`,
+                    }}
+                  >
+                    <DraftAwareText text={c()} />
+                  </p>
+                )}
               </Show>
             </div>
             <RunningFolio pageNumber={props.pageNumber} issue={props.issue} />
@@ -1055,28 +1223,34 @@ export default function MagazinePageView(props: MagazinePageViewProps) {
                 }}
               >
                 <Show when={page.title}>
-                  <h2
-                    class="mag-display"
-                    style={{ "font-size": "clamp(1.1rem, 3.6cqi, 1.9rem)" }}
-                  >
-                    {page.title}
-                  </h2>
+                  {(title) => (
+                    <h2
+                      class="mag-display"
+                      style={{ "font-size": "clamp(1.1rem, 3.6cqi, 1.9rem)" }}
+                    >
+                      <DraftAwareText text={title()} />
+                    </h2>
+                  )}
                 </Show>
                 <Show when={page.body}>
-                  <p
-                    class="mag-body-text"
-                    style={{ "font-size": "clamp(0.7rem, 1.55cqi, 0.9rem)" }}
-                  >
-                    {page.body}
-                  </p>
+                  {(body) => (
+                    <p
+                      class="mag-body-text"
+                      style={{ "font-size": "clamp(0.7rem, 1.55cqi, 0.9rem)" }}
+                    >
+                      <DraftAwareText text={body()} />
+                    </p>
+                  )}
                 </Show>
                 <Show when={page.first.caption}>
-                  <p class="mag-caption">
-                    <span style={{ color: "var(--mag-accent)" }}>
-                      {flip ? "→" : "←"}
-                    </span>{" "}
-                    {page.first.caption}
-                  </p>
+                  {(cap) => (
+                    <p class="mag-caption">
+                      <span style={{ color: "var(--mag-accent)" }}>
+                        {flip ? "→" : "←"}
+                      </span>{" "}
+                      <DraftAwareText text={cap()} />
+                    </p>
+                  )}
                 </Show>
               </div>
 
@@ -1090,15 +1264,17 @@ export default function MagazinePageView(props: MagazinePageViewProps) {
                 }}
               >
                 <Show when={page.second.caption}>
-                  <p
-                    class="mag-caption"
-                    style={{ "text-align": flip ? "start" : "end" }}
-                  >
-                    {page.second.caption}{" "}
-                    <span style={{ color: "var(--mag-accent)" }}>
-                      {flip ? "←" : "→"}
-                    </span>
-                  </p>
+                  {(cap) => (
+                    <p
+                      class="mag-caption"
+                      style={{ "text-align": flip ? "start" : "end" }}
+                    >
+                      <DraftAwareText text={cap()} />{" "}
+                      <span style={{ color: "var(--mag-accent)" }}>
+                        {flip ? "←" : "→"}
+                      </span>
+                    </p>
+                  )}
                 </Show>
               </div>
 
@@ -1127,22 +1303,28 @@ export default function MagazinePageView(props: MagazinePageViewProps) {
             <div class="mag-field-notes-header">
               <div style={{ display: "flex", "flex-direction": "column", gap: "0.7cqi" }}>
                 <Show when={page.kicker}>
-                  <p class="mag-kicker">{page.kicker}</p>
+                  {(kicker) => (
+                    <p class="mag-kicker">
+                      <DraftAwareText text={kicker()} />
+                    </p>
+                  )}
                 </Show>
                 <h2
                   class="mag-display"
                   style={{ "font-size": "clamp(1.35rem, 4.8cqi, 2.45rem)" }}
                 >
-                  {page.title ?? "Field notes"}
+                  <DraftAwareText text={page.title ?? "Field notes"} />
                 </h2>
               </div>
               <Show when={page.intro}>
-                <p
-                  class="mag-body-text"
-                  style={{ "font-size": "clamp(0.72rem, 1.65cqi, 0.92rem)" }}
-                >
-                  {page.intro}
-                </p>
+                {(intro) => (
+                  <p
+                    class="mag-body-text"
+                    style={{ "font-size": "clamp(0.72rem, 1.65cqi, 0.92rem)" }}
+                  >
+                    <DraftAwareText text={intro()} />
+                  </p>
+                )}
               </Show>
             </div>
             <div class="mag-field-notes-grid">
@@ -1172,15 +1354,17 @@ export default function MagazinePageView(props: MagazinePageViewProps) {
                       </span>
                       <div>
                         <Show when={item.title}>
-                          <h3
-                            class="mag-display"
-                            style={{
-                              "font-size": "clamp(0.8rem, 2cqi, 1.05rem)",
-                              "margin-block-end": "0.25cqi",
-                            }}
-                          >
-                            {item.title}
-                          </h3>
+                          {(title) => (
+                            <h3
+                              class="mag-display"
+                              style={{
+                                "font-size": "clamp(0.8rem, 2cqi, 1.05rem)",
+                                "margin-block-end": "0.25cqi",
+                              }}
+                            >
+                              <DraftAwareText text={title()} />
+                            </h3>
+                          )}
                         </Show>
                         <p
                           class="mag-body-text"
@@ -1188,7 +1372,7 @@ export default function MagazinePageView(props: MagazinePageViewProps) {
                             "font-size": "clamp(0.68rem, 1.5cqi, 0.85rem)",
                           }}
                         >
-                          {item.text}
+                          <DraftAwareText text={item.text} />
                         </p>
                       </div>
                     </div>
@@ -1227,13 +1411,13 @@ export default function MagazinePageView(props: MagazinePageViewProps) {
             >
               <div style={{ "text-align": "center", display: "flex", "flex-direction": "column", gap: "0.7cqi" }}>
                 <p class="mag-kicker">
-                  {page.kicker ?? "Two of us, one trip"}
+                  <DraftAwareText text={page.kicker ?? "Two of us, one trip"} />
                 </p>
                 <h2
                   class="mag-display mag-display--italic"
                   style={{ "font-size": "clamp(1.35rem, 5cqi, 2.55rem)" }}
                 >
-                  {page.title ?? "The best & the worst"}
+                  <DraftAwareText text={page.title ?? "The best & the worst"} />
                 </h2>
               </div>
               <div
@@ -1261,7 +1445,7 @@ export default function MagazinePageView(props: MagazinePageViewProps) {
                           "font-size": "clamp(1.05rem, 3.2cqi, 1.65rem)",
                         }}
                       >
-                        {person.name}
+                        <DraftAwareText text={person.name} />
                       </h3>
                       <div class="mag-bw-entries">
                         <div class="mag-bw-row">
@@ -1278,7 +1462,9 @@ export default function MagazinePageView(props: MagazinePageViewProps) {
                             <p class="mag-kicker" style={{ "margin-block-end": "0.35cqi" }}>
                               The best
                             </p>
-                            <p class="mag-body-text">{person.best}</p>
+                            <p class="mag-body-text">
+                              <DraftAwareText text={person.best} />
+                            </p>
                           </div>
                         </div>
                         <div class="mag-bw-row">
@@ -1298,7 +1484,9 @@ export default function MagazinePageView(props: MagazinePageViewProps) {
                             >
                               The worst
                             </p>
-                            <p class="mag-body-text">{person.worst}</p>
+                            <p class="mag-body-text">
+                              <DraftAwareText text={person.worst} />
+                            </p>
                           </div>
                         </div>
                       </div>
@@ -1318,24 +1506,30 @@ export default function MagazinePageView(props: MagazinePageViewProps) {
           <div class="mag-page-inner" style={{ gap: "2cqi" }}>
             <div style={{ display: "flex", "flex-direction": "column", gap: "0.7cqi" }}>
               <Show when={page.kicker}>
-                <p class="mag-kicker">{page.kicker}</p>
+                {(kicker) => (
+                  <p class="mag-kicker">
+                    <DraftAwareText text={kicker()} />
+                  </p>
+                )}
               </Show>
               <h2
                 class="mag-display"
                 style={{ "font-size": "clamp(1.4rem, 5cqi, 2.55rem)" }}
               >
-                {page.title ?? "Things we loved"}
+                <DraftAwareText text={page.title ?? "Things we loved"} />
               </h2>
               <Show when={page.intro}>
-                <p
-                  class="mag-body-text"
-                  style={{
-                    "max-inline-size": "72%",
-                    "font-size": "clamp(0.72rem, 1.65cqi, 0.92rem)",
-                  }}
-                >
-                  {page.intro}
-                </p>
+                {(intro) => (
+                  <p
+                    class="mag-body-text"
+                    style={{
+                      "max-inline-size": "72%",
+                      "font-size": "clamp(0.72rem, 1.65cqi, 0.92rem)",
+                    }}
+                  >
+                    <DraftAwareText text={intro()} />
+                  </p>
+                )}
               </Show>
             </div>
             <div
@@ -1366,11 +1560,15 @@ export default function MagazinePageView(props: MagazinePageViewProps) {
                           class="mag-display"
                           style={{ "font-size": "clamp(0.84rem, 2.1cqi, 1.15rem)" }}
                         >
-                          {item.name}
+                          <DraftAwareText text={item.name} />
                         </span>
                       </p>
                       <Show when={item.note}>
-                        <p class="mag-caption">{item.note}</p>
+                        {(note) => (
+                          <p class="mag-caption">
+                            <DraftAwareText text={note()} />
+                          </p>
+                        )}
                       </Show>
                     </div>
                   </div>
@@ -1403,15 +1601,17 @@ export default function MagazinePageView(props: MagazinePageViewProps) {
                   class="mag-display"
                   style={{ "font-size": "clamp(1.4rem, 5cqi, 2.55rem)" }}
                 >
-                  {page.title ?? "The trip at a glance"}
+                  <DraftAwareText text={page.title ?? "The trip at a glance"} />
                 </h2>
                 <Show when={page.route}>
-                  <p
-                    class="mag-display mag-display--italic mag-display--muted"
-                    style={{ "font-size": "clamp(0.85rem, 2.1cqi, 1.15rem)" }}
-                  >
-                    {page.route}
-                  </p>
+                  {(route) => (
+                    <p
+                      class="mag-display mag-display--italic mag-display--muted"
+                      style={{ "font-size": "clamp(0.85rem, 2.1cqi, 1.15rem)" }}
+                    >
+                      <DraftAwareText text={route()} />
+                    </p>
+                  )}
                 </Show>
               </div>
               <div
@@ -1424,38 +1624,44 @@ export default function MagazinePageView(props: MagazinePageViewProps) {
                   {(fact) => (
                     <div class="mag-glance-fact">
                       <p class="mag-glance-value" style={{ margin: 0 }}>
-                        {fact.value}
+                        <DraftAwareText text={fact.value} />
                       </p>
-                      <p class="mag-kicker mag-kicker--ink">{fact.label}</p>
+                      <p class="mag-kicker mag-kicker--ink">
+                        <DraftAwareText text={fact.label} />
+                      </p>
                     </div>
                   )}
                 </For>
               </div>
               <Show when={page.body}>
-                <p
-                  class="mag-body-text"
-                  style={{
-                    "max-inline-size": "78%",
-                    "font-size": "clamp(0.72rem, 1.65cqi, 0.94rem)",
-                  }}
-                >
-                  {page.body}
-                </p>
+                {(body) => (
+                  <p
+                    class="mag-body-text"
+                    style={{
+                      "max-inline-size": "78%",
+                      "font-size": "clamp(0.72rem, 1.65cqi, 0.94rem)",
+                    }}
+                  >
+                    <DraftAwareText text={body()} />
+                  </p>
+                )}
               </Show>
             </div>
             <Show when={page.photo}>
               {(photo) => (
                 <>
                   <Show when={photo().caption}>
-                    <p
-                      class="mag-caption"
-                      style={{
-                        "text-align": "end",
-                        padding: "0 7.5% 0.8cqi 8.5%",
-                      }}
-                    >
-                      {photo().caption}
-                    </p>
+                    {(cap) => (
+                      <p
+                        class="mag-caption"
+                        style={{
+                          "text-align": "end",
+                          padding: "0 7.5% 0.8cqi 8.5%",
+                        }}
+                      >
+                        <DraftAwareText text={cap()} />
+                      </p>
+                    )}
                   </Show>
                   <div class="mag-glance-photo">
                     <PhotoButton
@@ -1504,23 +1710,27 @@ export default function MagazinePageView(props: MagazinePageViewProps) {
               }}
             >
               <div style={{ display: "flex", "flex-direction": "column", gap: "0.7cqi" }}>
-                <p class="mag-kicker">{page.kicker ?? "Where we went"}</p>
+                <p class="mag-kicker">
+                  <DraftAwareText text={page.kicker ?? "Where we went"} />
+                </p>
                 <h2
                   class="mag-display"
                   style={{ "font-size": "clamp(1.4rem, 5cqi, 2.55rem)" }}
                 >
-                  {page.title ?? "The route"}
+                  <DraftAwareText text={page.title ?? "The route"} />
                 </h2>
                 <Show when={page.body}>
-                  <p
-                    class="mag-body-text"
-                    style={{
-                      "max-inline-size": "78%",
-                      "font-size": "clamp(0.72rem, 1.65cqi, 0.94rem)",
-                    }}
-                  >
-                    {page.body}
-                  </p>
+                  {(body) => (
+                    <p
+                      class="mag-body-text"
+                      style={{
+                        "max-inline-size": "78%",
+                        "font-size": "clamp(0.72rem, 1.65cqi, 0.94rem)",
+                      }}
+                    >
+                      <DraftAwareText text={body()} />
+                    </p>
+                  )}
                 </Show>
               </div>
 
@@ -1547,7 +1757,10 @@ export default function MagazinePageView(props: MagazinePageViewProps) {
                                   "font-size": "clamp(0.95rem, 3cqi, 1.55rem)",
                                 }}
                               >
-                                <Show when={matched} fallback={stop.place}>
+                                <Show
+                                  when={matched}
+                                  fallback={<DraftAwareText text={stop.place} />}
+                                >
                                   {(entry) => (
                                     <button
                                       type="button"
@@ -1556,13 +1769,17 @@ export default function MagazinePageView(props: MagazinePageViewProps) {
                                       }
                                       class="mag-route-link-btn"
                                     >
-                                      {stop.place}
+                                      <DraftAwareText text={stop.place} />
                                     </button>
                                   )}
                                 </Show>
                               </h3>
                               <Show when={stop.note}>
-                                <p class="mag-caption">{stop.note}</p>
+                                {(note) => (
+                                  <p class="mag-caption">
+                                    <DraftAwareText text={note()} />
+                                  </p>
+                                )}
                               </Show>
                             </div>
                           </li>
@@ -1590,7 +1807,10 @@ export default function MagazinePageView(props: MagazinePageViewProps) {
                               "font-size": "clamp(0.85rem, 2.4cqi, 1.3rem)",
                             }}
                           >
-                            <Show when={matched} fallback={stop.place}>
+                            <Show
+                              when={matched}
+                              fallback={<DraftAwareText text={stop.place} />}
+                            >
                               {(entry) => (
                                 <button
                                   type="button"
@@ -1599,13 +1819,17 @@ export default function MagazinePageView(props: MagazinePageViewProps) {
                                   }
                                   class="mag-route-link-btn"
                                 >
-                                  {stop.place}
+                                  <DraftAwareText text={stop.place} />
                                 </button>
                               )}
                             </Show>
                           </h3>
                           <Show when={stop.note}>
-                            <p class="mag-caption">{stop.note}</p>
+                            {(note) => (
+                              <p class="mag-caption">
+                                <DraftAwareText text={note()} />
+                              </p>
+                            )}
                           </Show>
                         </li>
                       )
@@ -1659,7 +1883,7 @@ export default function MagazinePageView(props: MagazinePageViewProps) {
                 class="mag-display mag-display--italic mag-display--light"
                 style={{ "font-size": "clamp(1.35rem, 5cqi, 2.6rem)" }}
               >
-                {page.body}
+                <DraftAwareText text={page.body} />
               </p>
               <Show when={page.by}>
                 <footer style={{ "margin-block-start": "2.4cqi" }}>
@@ -1705,27 +1929,31 @@ export default function MagazinePageView(props: MagazinePageViewProps) {
                 class="mag-display mag-display--italic"
                 style={{ "font-size": "clamp(1.25rem, 4cqi, 2rem)" }}
               >
-                {page.title ?? "About this issue"}
+                <DraftAwareText text={page.title ?? "About this issue"} />
               </h2>
               <Show when={page.body}>
-                <p
-                  class="mag-body-text"
-                  style={{
-                    "max-inline-size": "78%",
-                    "font-size": "clamp(0.72rem, 1.65cqi, 0.94rem)",
-                  }}
-                >
-                  {page.body}
-                </p>
+                {(body) => (
+                  <p
+                    class="mag-body-text"
+                    style={{
+                      "max-inline-size": "78%",
+                      "font-size": "clamp(0.72rem, 1.65cqi, 0.94rem)",
+                    }}
+                  >
+                    <DraftAwareText text={body()} />
+                  </p>
+                )}
               </Show>
               <hr class="mag-colophon-rule" />
               <dl class="mag-colophon-credits">
                 <For each={page.credits}>
                   {(credit) => (
                     <>
-                      <dt class="mag-colophon-label">{credit.label}</dt>
+                      <dt class="mag-colophon-label">
+                        <DraftAwareText text={credit.label} />
+                      </dt>
                       <dd class="mag-colophon-value" style={{ margin: 0 }}>
-                        {credit.value}
+                        <DraftAwareText text={credit.value} />
                       </dd>
                     </>
                   )}
@@ -1757,16 +1985,20 @@ export default function MagazinePageView(props: MagazinePageViewProps) {
               priority={priority}
             />
             <Show when={page.body}>
-              <div class="mag-shade-bottom" style={{ "block-size": "40%" }} />
-              <div class="mag-back-cover-overlay">
-                <p
-                  class="mag-display mag-display--italic mag-display--light"
-                  style={{ "font-size": "clamp(1rem, 3cqi, 1.55rem)" }}
-                >
-                  {page.body}
-                </p>
-                <p class="mag-kicker mag-kicker--light">{footerMeta}</p>
-              </div>
+              {(body) => (
+                <>
+                  <div class="mag-shade-bottom" style={{ "block-size": "40%" }} />
+                  <div class="mag-back-cover-overlay">
+                    <p
+                      class="mag-display mag-display--italic mag-display--light"
+                      style={{ "font-size": "clamp(1rem, 3cqi, 1.55rem)" }}
+                    >
+                      <DraftAwareText text={body()} />
+                    </p>
+                    <p class="mag-kicker mag-kicker--light">{footerMeta}</p>
+                  </div>
+                </>
+              )}
             </Show>
           </div>
         )
