@@ -45,3 +45,11 @@ export type {
   UsStateGeometry,
   WorldCountryGeometry,
 } from "./parks.ts"
+export type {
+  PassportBookModel,
+  PassportChapterId,
+  PassportChapterJump,
+  PassportParkFilter,
+  PassportSpread,
+  StampPlacement,
+} from "./passport.ts"
