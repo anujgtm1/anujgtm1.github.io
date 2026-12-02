@@ -1,5 +1,6 @@
 import {
   For,
+  Index,
   Show,
   createEffect,
   createMemo,
@@ -49,6 +50,7 @@ import {
 } from "../../lib/magazine"
 import { MagazineReader } from "../magazine"
 import { LayoutThumbnail } from "./LayoutThumbnail"
+import PageContentEditor from "./PageContentEditor"
 import {
   type IssueHistory,
   buildPhotoUsageMap,
@@ -68,7 +70,7 @@ import {
   switchPageLayout,
   syncPhotoEditsIntoIssue,
   undoIssueHistory,
-  updatePageTextField,
+  updatePhotoSlotCaption,
   withPhotoUrlVersion,
 } from "./studioInspector"
 import "../../styles/studio.css"
@@ -2984,7 +2986,10 @@ export default function MagazineStudio() {
                   const photoSlots = () => getEditablePhotoSlots(p())
 
                   return (
-                    <div class="space-y-3 border-t border-border pt-3">
+                    <div
+                      id="studio-page-inspector"
+                      class="space-y-3 border-t border-border pt-3"
+                    >
                       <p class="editorial-kicker">
                         Inspect: {getLayoutDefinition(p().type).label}
                       </p>
@@ -3018,110 +3023,24 @@ export default function MagazineStudio() {
                         </button>
                       </div>
 
-                      {/* Editable Text Fields */}
-                      {"title" in p() ? (
-                        <label class="block space-y-1 text-xs font-mono text-ink-muted">
-                          <span>Title</span>
-                          <input
-                            type="text"
-                            class="studio-input !text-xs"
-                            value={
-                              (p() as { readonly title?: string }).title ?? ""
-                            }
-                            onInput={(e) => {
-                              const val = e.currentTarget.value
-                              updateSelectedPage((curr) =>
-                                updatePageTextField(curr, "title", val),
-                              )
-                            }}
-                          />
-                        </label>
-                      ) : null}
+                      {/* Exhaustive Page Text, Lists & Layout Options Editor */}
+                      <PageContentEditor
+                        page={p()}
+                        photos={photos()}
+                        onUpdate={updateSelectedPage}
+                      />
 
-                      {"kicker" in p() ? (
-                        <label class="block space-y-1 text-xs font-mono text-ink-muted">
-                          <span>Kicker</span>
-                          <input
-                            type="text"
-                            class="studio-input !text-xs"
-                            value={
-                              (p() as { readonly kicker?: string }).kicker ?? ""
-                            }
-                            onInput={(e) => {
-                              const val = e.currentTarget.value
-                              updateSelectedPage((curr) =>
-                                updatePageTextField(curr, "kicker", val),
-                              )
-                            }}
-                          />
-                        </label>
-                      ) : null}
-
-                      {"tagline" in p() ? (
-                        <label class="block space-y-1 text-xs font-mono text-ink-muted">
-                          <span>Tagline</span>
-                          <input
-                            type="text"
-                            class="studio-input !text-xs"
-                            value={
-                              (p() as { readonly tagline?: string }).tagline ?? ""
-                            }
-                            onInput={(e) => {
-                              const val = e.currentTarget.value
-                              updateSelectedPage((curr) =>
-                                updatePageTextField(curr, "tagline", val),
-                              )
-                            }}
-                          />
-                        </label>
-                      ) : null}
-
-                      {"caption" in p() ? (
-                        <label class="block space-y-1 text-xs font-mono text-ink-muted">
-                          <span>Page Caption</span>
-                          <input
-                            type="text"
-                            class="studio-input !text-xs"
-                            value={
-                              (p() as { readonly caption?: string }).caption ?? ""
-                            }
-                            onInput={(e) => {
-                              const val = e.currentTarget.value
-                              updateSelectedPage((curr) =>
-                                updatePageTextField(curr, "caption", val),
-                              )
-                            }}
-                          />
-                        </label>
-                      ) : null}
-
-                      {"body" in p() ? (
-                        <label class="block space-y-1 text-xs font-mono text-ink-muted">
-                          <span>Body Text</span>
-                          <textarea
-                            rows={3}
-                            class="studio-textarea !text-xs"
-                            value={(p() as { readonly body?: string }).body ?? ""}
-                            onInput={(e) => {
-                              const val = e.currentTarget.value
-                              updateSelectedPage((curr) =>
-                                updatePageTextField(curr, "body", val),
-                              )
-                            }}
-                          />
-                        </label>
-                      ) : null}
-
-                      {/* Visual Photo Slot Picker */}
+                      {/* Visual Photo Slot Picker & Inline Captions */}
                       <Show when={photoSlots().length > 0}>
                         <div class="space-y-2">
                           <p class="font-mono text-[11px] uppercase tracking-wider text-ink-muted">
                             Photo Slots
                           </p>
-                          <For each={photoSlots()}>
-                            {(slot) => {
+                          <Index each={photoSlots()}>
+                            {(slotAccessor) => {
+                              const slot = () => slotAccessor()
                               const currentFilename = () =>
-                                extractNormalizedPhotoFilename(slot.photo.src)
+                                extractNormalizedPhotoFilename(slot().photo.src)
                               const matchedEntry = () => {
                                 const name = currentFilename()
                                 return name
@@ -3129,12 +3048,12 @@ export default function MagazineStudio() {
                                   : undefined
                               }
                               const thumbSrc = () =>
-                                matchedEntry()?.thumbUrl ?? slot.photo.src
+                                matchedEntry()?.thumbUrl ?? slot().photo.src
                               const isSlotPlaceholder = () =>
-                                isPlaceholderPhoto(slot.photo) || !thumbSrc()
+                                isPlaceholderPhoto(slot().photo) || !thumbSrc()
                               const shapeCode = () =>
                                 SHAPE_SHORT_CODE[
-                                  slot.photo.placeholderShape ?? "landscape"
+                                  slot().photo.placeholderShape ?? "landscape"
                                 ]
 
                               return (
@@ -3152,10 +3071,10 @@ export default function MagazineStudio() {
                                   >
                                     <img
                                       src={thumbSrc()}
-                                      alt={slot.photo.alt || slot.label}
+                                      alt={slot().photo.alt || slot().label}
                                       class="studio-slot-thumb"
                                       style={{
-                                        "object-position": `${slot.photo.x ?? 50}% ${slot.photo.y ?? 50}%`,
+                                        "object-position": `${slot().photo.x ?? 50}% ${slot().photo.y ?? 50}%`,
                                       }}
                                       loading="lazy"
                                     />
@@ -3163,30 +3082,44 @@ export default function MagazineStudio() {
                                   <div class="min-w-0 space-y-1">
                                     <div class="flex items-center justify-between gap-1 text-xs">
                                       <span class="font-mono text-ink-muted">
-                                        {slot.label}
+                                        {slot().label}
                                       </span>
                                       <span
                                         class="font-mono text-[11px] text-ink truncate"
                                         title={
                                           currentFilename() ??
-                                          slot.photo.placeholderLabel ??
-                                          slot.photo.src
+                                          slot().photo.placeholderLabel ??
+                                          slot().photo.src
                                         }
                                       >
                                         {currentFilename() ??
-                                          slot.photo.placeholderLabel ??
+                                          slot().photo.placeholderLabel ??
                                           "Wireframe slot"}
                                       </span>
                                     </div>
+                                    <input
+                                      type="text"
+                                      class="studio-input !py-1 !px-2 !text-[11px]"
+                                      aria-label={`${slot().label} caption`}
+                                      placeholder="Photo caption (optional)"
+                                      value={slot().photo.caption ?? ""}
+                                      onInput={(e) => {
+                                        const val = e.currentTarget.value
+                                        const key = slot().key
+                                        updateSelectedPage((curr) =>
+                                          updatePhotoSlotCaption(curr, key, val),
+                                        )
+                                      }}
+                                    />
                                     <div class="flex items-center gap-1.5">
                                       <button
                                         type="button"
                                         class="studio-btn !min-block-size-0 !py-1 !px-2 text-[11px] flex-1"
                                         onClick={() =>
                                           openPhotoPicker(
-                                            slot.key,
-                                            slot.label,
-                                            slot.photo.src,
+                                            slot().key,
+                                            slot().label,
+                                            slot().photo.src,
                                           )
                                         }
                                       >
@@ -3213,7 +3146,7 @@ export default function MagazineStudio() {
                                 </div>
                               )
                             }}
-                          </For>
+                          </Index>
                         </div>
                       </Show>
                     </div>
@@ -3303,6 +3236,26 @@ export default function MagazineStudio() {
                             <span class="font-mono text-[11px] text-ink-muted ml-auto truncate">
                               {getLayoutDefinition(activePage().type).description}
                             </span>
+                            <button
+                              type="button"
+                              class="studio-btn !min-block-size-0 !py-1 !px-2.5 text-[11px] shrink-0"
+                              onClick={() => {
+                                const target = document.getElementById(
+                                  "studio-page-inspector",
+                                )
+                                if (target) {
+                                  const reducedMotion = window.matchMedia(
+                                    "(prefers-reduced-motion: reduce)",
+                                  ).matches
+                                  target.scrollIntoView({
+                                    behavior: reducedMotion ? "auto" : "smooth",
+                                    block: "start",
+                                  })
+                                }
+                              }}
+                            >
+                              Edit Text
+                            </button>
                           </div>
                         )
                       }}

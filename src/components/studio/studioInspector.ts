@@ -649,6 +649,46 @@ export function replacePhotoSlotOnPage(
   }
 }
 
+function withPhotoCaption(photo: MagazinePhoto, caption: string): MagazinePhoto {
+  if (caption.length === 0) {
+    return {
+      src: photo.src,
+      alt: photo.alt,
+      ...(photo.x !== undefined ? { x: photo.x } : {}),
+      ...(photo.y !== undefined ? { y: photo.y } : {}),
+      ...(photo.camera !== undefined ? { camera: photo.camera } : {}),
+      ...(photo.taken !== undefined ? { taken: photo.taken } : {}),
+      ...(photo.location !== undefined ? { location: photo.location } : {}),
+      ...(photo.width !== undefined ? { width: photo.width } : {}),
+      ...(photo.height !== undefined ? { height: photo.height } : {}),
+      ...(photo.isPlaceholder !== undefined
+        ? { isPlaceholder: photo.isPlaceholder }
+        : {}),
+      ...(photo.placeholderLabel !== undefined
+        ? { placeholderLabel: photo.placeholderLabel }
+        : {}),
+      ...(photo.placeholderShape !== undefined
+        ? { placeholderShape: photo.placeholderShape }
+        : {}),
+    }
+  }
+  return { ...photo, caption }
+}
+
+export function updatePhotoSlotCaption(
+  page: MagazinePage,
+  slotKey: string,
+  caption: string,
+): MagazinePage {
+  const slot = getEditablePhotoSlots(page).find((entry) => entry.key === slotKey)
+  if (!slot) return page
+  return replacePhotoSlotOnPage(
+    page,
+    slotKey,
+    withPhotoCaption(slot.photo, caption),
+  )
+}
+
 function updatePhotoIfMatching(
   photo: MagazinePhoto,
   entry: StudioPhotoEntry,

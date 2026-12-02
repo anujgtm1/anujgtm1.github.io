@@ -39,6 +39,7 @@ import {
   redoIssueHistory,
   switchPageLayout,
   undoIssueHistory,
+  updatePhotoSlotCaption,
 } from "../../src/components/studio/studioInspector.ts"
 import {
   MAGAZINE_PAGE_TYPES,
@@ -796,4 +797,110 @@ test("filterLayoutPickerTypes returns all 29 types, filters all 4 categories, an
 
   const emptyResults = filterLayoutPickerTypes("article", "mosaic")
   assert.deepEqual(emptyResults, [])
+})
+
+test("updatePhotoSlotCaption updates and clears photo captions across single, multi-photo, loved, field-notes, duo, inset, and hero layouts", () => {
+  const ph = (name: string) => ({ src: `${name}.jpg`, alt: name })
+
+  // Single-photo (full-bleed)
+  const fullBleed: MagazinePage = { type: "full-bleed", photo: ph("cliff") }
+  const updatedSingle = updatePhotoSlotCaption(
+    fullBleed,
+    "photo",
+    "Atlantic cliffside",
+  )
+  assert.equal(updatedSingle.type, "full-bleed")
+  if (updatedSingle.type === "full-bleed") {
+    assert.equal(updatedSingle.photo.caption, "Atlantic cliffside")
+  }
+  const clearedSingle = updatePhotoSlotCaption(updatedSingle, "photo", "")
+  if (clearedSingle.type === "full-bleed") {
+    assert.equal("caption" in clearedSingle.photo, false)
+    assert.equal(clearedSingle.photo.caption, undefined)
+  }
+
+  // Multi-photo (mosaic)
+  const mosaic: MagazinePage = {
+    type: "mosaic",
+    photos: [ph("a"), ph("b"), ph("c")],
+  }
+  const updatedMosaic = updatePhotoSlotCaption(mosaic, "photos.1", "Middle tile")
+  if (updatedMosaic.type === "mosaic") {
+    assert.equal(updatedMosaic.photos[0].caption, undefined)
+    assert.equal(updatedMosaic.photos[1].caption, "Middle tile")
+    assert.equal(updatedMosaic.photos[2].caption, undefined)
+  }
+
+  // Loved
+  const loved: MagazinePage = {
+    type: "loved",
+    items: [
+      { photo: ph("nata"), name: "Pastéis de nata" },
+      { photo: ph("tram"), name: "Tram 28" },
+    ],
+  }
+  const updatedLoved = updatePhotoSlotCaption(loved, "items.1", "Morning bell")
+  if (updatedLoved.type === "loved") {
+    assert.equal(updatedLoved.items[0].photo.caption, undefined)
+    assert.equal(updatedLoved.items[1].photo.caption, "Morning bell")
+    assert.equal(updatedLoved.items[1].name, "Tram 28")
+  }
+
+  // Field-notes
+  const notes: MagazinePage = {
+    type: "field-notes",
+    items: [{ photo: ph("gate"), title: "Gate", text: "Painted blue" }],
+  }
+  const updatedNotes = updatePhotoSlotCaption(notes, "items.0", "Alfama doorway")
+  if (updatedNotes.type === "field-notes") {
+    assert.equal(updatedNotes.items[0].photo.caption, "Alfama doorway")
+    assert.equal(updatedNotes.items[0].text, "Painted blue")
+  }
+
+  // Duo
+  const duo: MagazinePage = {
+    type: "duo",
+    first: ph("left"),
+    second: ph("right"),
+  }
+  const updatedDuo = updatePhotoSlotCaption(duo, "second", "Dusk reflection")
+  if (updatedDuo.type === "duo") {
+    assert.equal(updatedDuo.first.caption, undefined)
+    assert.equal(updatedDuo.second.caption, "Dusk reflection")
+  }
+
+  // Inset
+  const inset: MagazinePage = {
+    type: "inset",
+    main: ph("bg"),
+    small: ph("detail"),
+  }
+  const updatedInset = updatePhotoSlotCaption(inset, "small", "Tile close-up")
+  if (updatedInset.type === "inset") {
+    assert.equal(updatedInset.main.caption, undefined)
+    assert.equal(updatedInset.small.caption, "Tile close-up")
+  }
+
+  // Hero (main + photos[])
+  const hero: MagazinePage = {
+    type: "hero",
+    main: ph("hero-main"),
+    photos: [ph("detail-1"), ph("detail-2")],
+  }
+  const updatedHeroMain = updatePhotoSlotCaption(hero, "main", "Main harbor")
+  const updatedHeroDetail = updatePhotoSlotCaption(
+    updatedHeroMain,
+    "photos.0",
+    "Harbor boat",
+  )
+  if (updatedHeroDetail.type === "hero") {
+    assert.equal(updatedHeroDetail.main.caption, "Main harbor")
+    assert.equal(updatedHeroDetail.photos[0].caption, "Harbor boat")
+    assert.equal(updatedHeroDetail.photos[1].caption, undefined)
+  }
+
+  // Unknown slot key or blank page is a no-op
+  assert.equal(updatePhotoSlotCaption(hero, "nonexistent", "x"), hero)
+  const blank: MagazinePage = { type: "blank" }
+  assert.equal(updatePhotoSlotCaption(blank, "photo", "x"), blank)
 })
