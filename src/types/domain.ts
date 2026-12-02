@@ -86,6 +86,7 @@ export type TravelItem = {
   readonly highlights: readonly string[]
   readonly coverImage?: string
   readonly coverImageAlt?: string
+  readonly magazineIssue?: string
 }
 
 export type ProjectItem = {

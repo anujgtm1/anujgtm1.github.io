@@ -1,3 +1,5 @@
+@import "./magazine.css";
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -190,18 +192,18 @@ h3 {
   color: var(--ink-muted);
 }
 
-article {
+article:not(.not-prose) {
   @apply prose dark:prose-invert pb-12;
   max-inline-size: 65ch;
   overflow-wrap: break-word;
 }
 
-article p,
-article blockquote {
+article:not(.not-prose) p,
+article:not(.not-prose) blockquote {
   text-wrap: pretty;
 }
 
-article img {
+article:not(.not-prose) img {
   margin-block: 1.5rem;
   margin-inline: auto;
   display: block;

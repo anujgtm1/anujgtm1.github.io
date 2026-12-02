@@ -40,6 +40,7 @@ This repository builds Anuj Gautam's personal editorial field journal, interacti
 | **Photo Gallery** | `src/pages/photos/index.astro`, `src/pages/photos/[album].astro`, `src/components/PhotoAlbums.tsx`, `src/components/PhotoGallery.tsx`, `src/lib/photos.ts`, `tests/unit/photos.test.ts` |
 | **Bookshelf** | `src/pages/books/index.astro`, `src/components/Bookshelf.tsx`, `src/lib/bookshelf.ts`, `tests/unit/bookshelf.test.ts` |
 | **Travel Atlas** | `src/pages/travel/index.astro`, `src/pages/travel/[...slug].astro`, `src/components/UnifiedTravelAtlas.tsx`, `src/components/ParkEmblem.tsx`, `src/data/nationalParks.ts`, `src/data/parkJournal.ts`, `src/data/visitedCountries.ts`, `src/lib/parks.ts`, `src/lib/worldProjection.ts`, `src/lib/atlas.ts`, `tests/unit/parks.test.ts`, `tests/unit/atlas.test.ts` |
+| **Digital Travel Magazine** | `src/types/magazine.ts` (dependency-free issue schemas), `src/lib/magazine/*` (29-layout registry, schema parser/validator, pagination, themes, issue loader), `src/components/magazine/*` (`MagazineReader.tsx`, `MagazinePageView.tsx`), `src/data/magazines/` (published issue JSON), `tests/unit/magazine.test.ts` |
 | **Projects & Blueprint Plates** | `src/pages/projects/index.astro`, `src/pages/projects/[...slug].astro`, `src/components/ProjectVisualPlate.astro` |
 | **About, Work & Now** | `src/pages/about/index.astro`, `src/pages/work/index.astro`, `src/pages/now/index.astro` |
 | **Unified Search** | `src/pages/search/index.astro`, `src/components/Search.tsx`, `src/lib/search.ts`, `tests/unit/search.test.ts` |
@@ -57,7 +58,7 @@ The site defines **7 Astro Content Collections** in `src/content/config.ts`:
 
 1. **`blog`** (`src/content/blog/`) — Essays & short notes (`title`, `summary`, `date`, `tags`, optional `heroImage`, `heroImageAlt`, `draft`)
 2. **`books`** (`src/content/books/`) — Bookshelf & marginalia (`title`, `author`, `status`, `summary`, optional `rating`, `dateRead`, `yearRead`, `pages`, `isbn`, `coverUrl`, `tags`, `spineTheme`, `quote`, `draft`)
-3. **`travel`** (`src/content/travel/`) — Travel Atlas passport stamps & field notes (`title`, `city`, `country`, `region`, `stampCode`, `date`, `lat`, `lng`, `summary`, `highlights`, optional `coverImage`, `coverImageAlt`, `draft`)
+3. **`travel`** (`src/content/travel/`) — Travel Atlas passport stamps & field notes (`title`, `city`, `country`, `region`, `stampCode`, `date`, `lat`, `lng`, `summary`, `highlights`, optional `coverImage`, `coverImageAlt`, `magazineIssue`, `draft`)
 4. **`projects`** (`src/content/projects/`) — Engineering dossiers (`title`, `summary`, `date`, `status`, `tags`, optional `role`, `repoUrl`, `demoUrl`, `featured`, `draft`)
 5. **`work`** (`src/content/work/`) — Career & academic timeline (`company`, `role`, `dateStart`, `dateEnd`, optional `location`)
 6. **`now`** (`src/content/now/current.md`) — Living `/now` snapshot (`updatedAt`, `location`, `currentlyBuilding`, `listeningOrThinking`, optional `currentlyReading`, `nextTrip`)

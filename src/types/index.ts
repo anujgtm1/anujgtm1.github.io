@@ -45,3 +45,25 @@ export type {
   UsStateGeometry,
   WorldCountryGeometry,
 } from "./parks.ts"
+export { MAGAZINE_SCHEMA_VERSION } from "./magazine.ts"
+export type {
+  BestWorstPerson,
+  ColophonCredit,
+  ContentsEntry,
+  CornerPosition,
+  CoverLine,
+  FieldNoteItem,
+  GlanceFact,
+  LayoutCategory,
+  LayoutWeight,
+  LovedItem,
+  MagazineIssue,
+  MagazinePage,
+  MagazinePageType,
+  MagazinePhoto,
+  MagazineThemeColors,
+  MagazineThemeName,
+  MagazineThemeSpec,
+  PhotoShape,
+  RouteStop,
+} from "./magazine.ts"

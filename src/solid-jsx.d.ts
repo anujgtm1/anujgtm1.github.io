@@ -5,5 +5,8 @@ declare module "solid-js" {
     interface DialogHtmlAttributes<T> {
       closedby?: "any" | "closerequest" | "none"
     }
+    interface InputHTMLAttributes<T> {
+      switch?: boolean
+    }
   }
 }

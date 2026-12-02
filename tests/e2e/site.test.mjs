@@ -450,3 +450,39 @@ test("Pages CMS config (.pages.yml) exists and configures all collections and me
     assert.ok(content.includes(required), `.pages.yml missing "${required}"`)
   }
 })
+
+test("production build has no /studio route and renders /travel/ cleanly", async () => {
+  assert.equal(
+    existsSync(path.join(ROOT_DIR, "dist", "studio")),
+    false,
+    "dist/studio directory must not exist in production build",
+  )
+  assert.equal(
+    existsSync(path.join(ROOT_DIR, "dist", "studio", "index.html")),
+    false,
+    "dist/studio/index.html must not exist in production build",
+  )
+
+  const studioRes = await fetchText("/studio")
+  assert.equal(studioRes.status, 404, "GET /studio must return 404 in astro preview")
+  const studioSlashRes = await fetchText("/studio/")
+  assert.equal(studioSlashRes.status, 404, "GET /studio/ must return 404 in astro preview")
+  const studioStatusRes = await fetchText("/__studio/api/status")
+  assert.equal(
+    studioStatusRes.status,
+    404,
+    "GET /__studio/api/status must return 404 in astro preview",
+  )
+
+  const travelRes = await fetchText("/travel/")
+  assert.equal(travelRes.status, 200)
+  assert.ok(travelRes.body.includes("<!DOCTYPE html>"))
+  assert.ok(travelRes.body.includes("<main"))
+  assert.ok(travelRes.body.includes("</main>"))
+  assert.ok(travelRes.body.includes("</html>"))
+  assert.ok(travelRes.body.includes("Travel Atlas"))
+  assert.ok(travelRes.body.includes("UnifiedTravelAtlas"))
+  assert.ok(!travelRes.body.includes("[object Object]"))
+  assert.ok(!travelRes.body.includes(">NaN<"))
+  assert.ok(!travelRes.body.includes(">undefined<"))
+})
