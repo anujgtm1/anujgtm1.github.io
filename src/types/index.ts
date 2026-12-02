@@ -65,13 +65,5 @@ export type {
   MagazineThemeName,
   MagazineThemeSpec,
   PhotoShape,
-  PhotoTag,
   RouteStop,
-  StudioAboutTrip,
-  StudioBestWorstEntry,
-  StudioLovedEntry,
-  StudioPhotoEntry,
-  StudioProjectState,
-  StudioQuoteBrief,
-  StudioTripBrief,
 } from "./magazine.ts"

@@ -1,11 +1,9 @@
 import {
   For,
   Show,
-  createEffect,
   createMemo,
   createSignal,
   createUniqueId,
-  on,
   onCleanup,
   onMount,
 } from "solid-js"
@@ -32,15 +30,6 @@ export type MagazineReaderProps = {
   readonly initialMode?: MagazineReaderMode
   readonly backHref?: string
   readonly backLabel?: string
-  readonly embedded?: boolean
-  readonly activePageIndex?: number
-  readonly onActivePageChange?: (pageIndex: number) => void
-  readonly onPageSelect?: (pageIndex: number) => void
-  readonly onPlaceholderSlotClick?: (info: {
-    readonly pageIndex: number
-    readonly slotIndex: number
-    readonly photo: MagazinePhoto
-  }) => boolean | void
 }
 
 function clampPageIndex(index: number, totalPages: number): number {
@@ -98,9 +87,7 @@ export default function MagazineReader(props: MagazineReaderProps) {
     props.initialMode ?? "single",
   )
   const [isWideViewport, setIsWideViewport] = createSignal(false)
-  const [internalPageIndex, setInternalPageIndex] = createSignal(
-    clampPageIndex(props.activePageIndex ?? 0, props.issue.pages.length),
-  )
+  const [currentPageIndex, setCurrentPageIndex] = createSignal(0)
   const [jumpOpen, setJumpOpen] = createSignal(false)
 
   const [selectedPhotoIndex, setSelectedPhotoIndex] = createSignal<number | null>(
@@ -117,20 +104,6 @@ export default function MagazineReader(props: MagazineReaderProps) {
     readonly x: number
     readonly y: number
   } | null = null
-
-  // Sync controlled activePageIndex changes if provided
-  createEffect(
-    on(
-      () => props.activePageIndex,
-      (controlled) => {
-        if (controlled !== undefined) {
-          setInternalPageIndex(
-            clampPageIndex(controlled, props.issue.pages.length),
-          )
-        }
-      },
-    ),
-  )
 
   const resolvedTheme = createMemo(() => resolveMagazineTheme(props.issue.theme))
 
@@ -152,13 +125,6 @@ export default function MagazineReader(props: MagazineReaderProps) {
   const spreadPlan = createMemo(() => buildSpreadViews(props.issue.pages))
   const tocEntries = createMemo(() => buildTocEntries(props.issue.pages))
   const issuePhotos = createMemo(() => extractIssuePhotos(props.issue.pages))
-
-  const currentPageIndex = createMemo(() =>
-    clampPageIndex(
-      props.activePageIndex ?? internalPageIndex(),
-      props.issue.pages.length,
-    ),
-  )
 
   const effectiveMode = createMemo<MagazineReaderMode>(() =>
     requestedMode() === "spread" && isWideViewport() ? "spread" : "single",
@@ -197,10 +163,8 @@ export default function MagazineReader(props: MagazineReaderProps) {
 
   function navigateToPage(targetIndex: number) {
     const next = clampPageIndex(targetIndex, props.issue.pages.length)
-    setInternalPageIndex(next)
+    setCurrentPageIndex(next)
     setJumpOpen(false)
-    props.onActivePageChange?.(next)
-    props.onPageSelect?.(next)
   }
 
   function goPrev() {
@@ -242,16 +206,6 @@ export default function MagazineReader(props: MagazineReaderProps) {
       matchedIndex = list.findIndex((entry) => entry.photo.src === photo.src)
     }
     if (matchedIndex < 0) return
-
-    const matched = list[matchedIndex]
-    if (matched && isPlaceholderPhoto(photo) && props.onPlaceholderSlotClick) {
-      const handled = props.onPlaceholderSlotClick({
-        pageIndex,
-        slotIndex: matched.slotIndex,
-        photo,
-      })
-      if (handled === true) return
-    }
 
     setFailedLightboxSrc(null)
     setSelectedPhotoIndex(matchedIndex)
@@ -478,28 +432,26 @@ export default function MagazineReader(props: MagazineReaderProps) {
             <span>Contents &amp; Pages</span>
           </button>
 
-          <Show when={!props.embedded}>
-            <div style={{ display: "flex", "align-items": "center", gap: "0.4rem" }}>
-              <button
-                type="button"
-                disabled={!canGoPrev()}
-                onClick={goPrev}
-                aria-label="Previous page"
-                class="mag-ctrl-btn"
-              >
-                ← Prev
-              </button>
-              <button
-                type="button"
-                disabled={!canGoNext()}
-                onClick={goNext}
-                aria-label="Next page"
-                class="mag-ctrl-btn"
-              >
-                Next →
-              </button>
-            </div>
-          </Show>
+          <div style={{ display: "flex", "align-items": "center", gap: "0.4rem" }}>
+            <button
+              type="button"
+              disabled={!canGoPrev()}
+              onClick={goPrev}
+              aria-label="Previous page"
+              class="mag-ctrl-btn"
+            >
+              ← Prev
+            </button>
+            <button
+              type="button"
+              disabled={!canGoNext()}
+              onClick={goNext}
+              aria-label="Next page"
+              class="mag-ctrl-btn"
+            >
+              Next →
+            </button>
+          </div>
         </div>
       </header>
 
@@ -884,8 +836,7 @@ export default function MagazineReader(props: MagazineReaderProps) {
                             "Photo slot"}
                         </span>
                         <span class="mag-placeholder-sub">
-                          Wireframe placeholder slot — replace with a photo in
-                          Studio.
+                          Wireframe placeholder slot — no photograph assigned yet.
                         </span>
                       </div>
                     }

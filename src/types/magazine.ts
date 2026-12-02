@@ -1,5 +1,3 @@
-import type { TravelRegion } from "./domain.ts"
-
 export const MAGAZINE_SCHEMA_VERSION = 1 as const
 
 export type MagazineThemeName =
@@ -53,16 +51,6 @@ export type PhotoShape =
   | "square"
   | "panorama"
   | "tall"
-
-export type PhotoTag =
-  | "fav"
-  | "cover"
-  | "back"
-  | "spread"
-  | "us"
-  | "food"
-  | "detail"
-  | "skip"
 
 export type LayoutWeight = "heavy" | "medium" | "light"
 
@@ -336,88 +324,4 @@ export type MagazineIssue = {
   readonly date: string
   readonly theme: MagazineThemeSpec
   readonly pages: readonly MagazinePage[]
-}
-
-export type StudioPhotoEntry = {
-  readonly filename: string
-  readonly previewUrl: string
-  readonly thumbUrl: string
-  readonly width: number
-  readonly height: number
-  readonly ratio: number
-  readonly shape: PhotoShape
-  readonly focalPoint: {
-    readonly x: number
-    readonly y: number
-  }
-  readonly topCalm: boolean
-  readonly bottomCalm: boolean
-  readonly averageColor: string
-  readonly taken?: string
-  readonly camera?: string
-  readonly gps?: {
-    readonly lat: number
-    readonly lng: number
-  }
-  readonly caption?: string
-  readonly tags: readonly PhotoTag[]
-  readonly day?: string
-  readonly place?: string
-}
-
-export type StudioAboutTrip = {
-  readonly title?: string
-  readonly kicker?: string
-  readonly standfirst?: string
-  readonly byline?: string
-  readonly lead?: string
-  readonly body: string
-}
-
-export type StudioBestWorstEntry = {
-  readonly name: string
-  readonly best: string
-  readonly worst: string
-}
-
-export type StudioLovedEntry = {
-  readonly name: string
-  readonly note?: string
-}
-
-export type StudioQuoteBrief = {
-  readonly body: string
-  readonly by?: string
-}
-
-export type StudioTripBrief = {
-  readonly slug: string
-  readonly magazineTitle: string
-  readonly issue: string
-  readonly tripTitle: string
-  readonly date: string
-  readonly city: string
-  readonly country: string
-  readonly region: TravelRegion
-  readonly stampCode: string
-  readonly lat: number
-  readonly lng: number
-  readonly summary: string
-  readonly targetPages: number
-  readonly theme: MagazineThemeSpec
-  readonly routeStops: readonly RouteStop[]
-  readonly numbers: readonly GlanceFact[]
-  readonly aboutTrip?: StudioAboutTrip
-  readonly bestWorst?: readonly StudioBestWorstEntry[]
-  readonly thingsWeLoved?: readonly StudioLovedEntry[]
-  readonly quote?: StudioQuoteBrief
-  readonly credits?: readonly ColophonCredit[]
-}
-
-export type StudioProjectState = {
-  readonly schemaVersion: typeof MAGAZINE_SCHEMA_VERSION
-  readonly brief: StudioTripBrief
-  readonly photos: readonly StudioPhotoEntry[]
-  readonly issue: MagazineIssue | null
-  readonly updatedAt: string
 }

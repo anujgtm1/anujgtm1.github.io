@@ -10,7 +10,6 @@ This repository builds Anuj Gautam's personal editorial field journal, interacti
 - **Hosting:** GitHub Pages (`anujgtm.com`, deployed automatically from `master` via `.github/workflows/astro.yml`)
 - **Key Commands:**
   - `npm run dev` — Start local Astro dev server
-  - `npm run studio` — Launch local Astro dev server and open the dev-only Magazine Studio (`/studio`)
   - `npm run build` — Run `astro check && astro build` (type-check + static build to `dist/`)
   - `npm run test:unit` — Run Node built-in TypeScript unit tests (`tests/unit/*.test.ts`)
   - `npm run test:e2e` — Run E2E smoke & regression tests against `dist/` via `astro preview` (`tests/e2e/site.test.mjs`; run `npm run build` first)
@@ -41,8 +40,7 @@ This repository builds Anuj Gautam's personal editorial field journal, interacti
 | **Photo Gallery** | `src/pages/photos/index.astro`, `src/pages/photos/[album].astro`, `src/components/PhotoAlbums.tsx`, `src/components/PhotoGallery.tsx`, `src/lib/photos.ts`, `tests/unit/photos.test.ts` |
 | **Bookshelf** | `src/pages/books/index.astro`, `src/components/Bookshelf.tsx`, `src/lib/bookshelf.ts`, `tests/unit/bookshelf.test.ts` |
 | **Travel Atlas** | `src/pages/travel/index.astro`, `src/pages/travel/[...slug].astro`, `src/components/UnifiedTravelAtlas.tsx`, `src/components/ParkEmblem.tsx`, `src/data/nationalParks.ts`, `src/data/parkJournal.ts`, `src/data/visitedCountries.ts`, `src/lib/parks.ts`, `src/lib/worldProjection.ts`, `src/lib/atlas.ts`, `tests/unit/parks.test.ts`, `tests/unit/atlas.test.ts` |
-| **Digital Travel Magazine** | `src/types/magazine.ts` (dependency-free issue & studio schemas), `src/lib/magazine/*` (29-layout registry, schema parser/validator, pagination, themes, auto-layout, Typst exporter, issue loader), `src/components/magazine/*` (`MagazineReader.tsx`, `MagazinePageView.tsx`), `src/data/magazines/` (published issue JSON), `tests/unit/magazine.test.ts` |
-| **Local Magazine Studio & Print Bridge** | `src/studio/StudioPage.astro`, `src/components/studio/*` (`MagazineStudio.tsx`, `studioInspector.ts`), `src/styles/studio.css`, `src/integrations/magazineStudio.ts` (dev-only `/studio` route & loopback-only `/__studio/api/*` middleware), `src/integrations/studioExif.ts`, `src/lib/magazine/studio.ts`, `tools/magazine/` (`magazine.typ`, `layouts.json`, `build.py`, `fonts/`), `.agents/skills/magazine-art-director/SKILL.md`, `docs/MAGAZINE_GUIDE.md`, `tests/unit/studio.test.ts` |
+| **Digital Travel Magazine** | `src/types/magazine.ts` (dependency-free issue schemas), `src/lib/magazine/*` (29-layout registry, schema parser/validator, pagination, themes, issue loader), `src/components/magazine/*` (`MagazineReader.tsx`, `MagazinePageView.tsx`), `src/data/magazines/` (published issue JSON), `tests/unit/magazine.test.ts` |
 | **Projects & Blueprint Plates** | `src/pages/projects/index.astro`, `src/pages/projects/[...slug].astro`, `src/components/ProjectVisualPlate.astro` |
 | **About, Work & Now** | `src/pages/about/index.astro`, `src/pages/work/index.astro`, `src/pages/now/index.astro` |
 | **Unified Search** | `src/pages/search/index.astro`, `src/components/Search.tsx`, `src/lib/search.ts`, `tests/unit/search.test.ts` |
